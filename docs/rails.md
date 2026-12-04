@@ -13,8 +13,8 @@ nav_order: 4
 
 ```ruby
 # Gemfile
-gem "rakka", github: "Ya-Suzuki/rakka", glob: "rakka-core/*.gemspec"
-gem "rakka-rails", github: "Ya-Suzuki/rakka", glob: "rakka-rails/*.gemspec"
+gem "rakka"
+gem "rakka-rails"
 ```
 
 ```bash

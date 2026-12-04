@@ -25,10 +25,10 @@ nav_order: 2
 
 ```ruby
 # Gemfile
-gem "rakka", github: "Ya-Suzuki/rakka", glob: "rakka-core/*.gemspec"
+gem "rakka"
 
 # Rails で使う場合
-gem "rakka-rails", github: "Ya-Suzuki/rakka", glob: "rakka-rails/*.gemspec"
+gem "rakka-rails"
 ```
 
 ## 集約を定義する

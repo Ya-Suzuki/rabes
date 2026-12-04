@@ -25,10 +25,10 @@ Rakka is not on rubygems.org yet, so reference the repository.
 
 ```ruby
 # Gemfile
-gem "rakka", github: "Ya-Suzuki/rakka", glob: "rakka-core/*.gemspec"
+gem "rakka"
 
 # For Rails
-gem "rakka-rails", github: "Ya-Suzuki/rakka", glob: "rakka-rails/*.gemspec"
+gem "rakka-rails"
 ```
 
 ## Define an aggregate

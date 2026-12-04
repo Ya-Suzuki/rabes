@@ -1,0 +1,46 @@
+# Publishes rakka and rakka-rails to RubyGems.org when a tag like v0.1.0 is pushed.
+# Uses trusted publishing (OIDC): no API key is stored in this repository.
+# Each gem needs a trusted publisher on rubygems.org with
+#   repository: Ya-Suzuki/rakka, workflow: release.yml, environment: release
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "4.0"
+
+      - name: Check that the tag matches both gem versions
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          core=$(ruby -r ./rakka-core/lib/rakka/version -e 'print Rakka::VERSION')
+          rails=$(ruby -r ./rakka-rails/lib/rakka/rails/version -e 'print Rakka::Rails::VERSION')
+          echo "tag=$tag rakka=$core rakka-rails=$rails"
+          test "$tag" = "$core" && test "$tag" = "$rails"
+
+      - uses: rubygems/configure-rubygems-credentials@v1.0.0
+
+      # rakka-rails depends on rakka, so rakka goes first.
+      - name: Build and push rakka
+        working-directory: rakka-core
+        run: |
+          gem build rakka.gemspec
+          gem push rakka-*.gem
+
+      - name: Build and push rakka-rails
+        working-directory: rakka-rails
+        run: |
+          gem build rakka-rails.gemspec
+          gem push rakka-rails-*.gem

@@ -51,10 +51,10 @@ rakka/
 
 ```ruby
 # Gemfile
-gem "rakka", path: "path/to/rakka/rakka-core"
+gem "rakka"
 
 # Rails統合が必要な場合
-gem "rakka-rails", path: "path/to/rakka/rakka-rails"
+gem "rakka-rails"
 ```
 
 ## 基本的な使い方
