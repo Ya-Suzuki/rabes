@@ -7,7 +7,7 @@
 #
 # handle / apply_event はシャードRactorの中で実行されるので、ActiveRecordや
 # グローバルな状態には触れない（触れるのは引数の command / event / state だけ）。
-class Auction < Rakka::PersistentActor
+class Auction < Rabes::PersistentActor
   MIN_INCREMENT = 100
 
   # --- Commands ---

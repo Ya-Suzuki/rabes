@@ -1,7 +1,7 @@
 PATH
-  remote: rakka-core
+  remote: rabes-core
   specs:
-    rakka (0.1.0)
+    rabes (0.1.0)
 
 GEM
   remote: https://rubygems.org/
@@ -15,7 +15,7 @@ PLATFORMS
 
 DEPENDENCIES
   pg
-  rakka!
+  rabes!
 
 BUNDLED WITH
    2.6.8

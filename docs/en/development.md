@@ -12,9 +12,9 @@ nav_order: 7
 ## Layout
 
 ```
-rakka/
-├── rakka-core/               # core library (gem "rakka")
-├── rakka-rails/              # Rails integration (gem "rakka-rails")
+rabes/
+├── rabes-core/               # core library (gem "rabes")
+├── rabes-rails/              # Rails integration (gem "rabes-rails")
 ├── examples/auction_house/   # sample Rails app
 └── docs/                     # this site (GitHub Pages)
 ```
@@ -26,11 +26,11 @@ Start each from the repository root. Without PostgreSQL, everything except the P
 ```bash
 docker compose up -d   # PostgreSQL
 
-# rakka-core
-cd rakka-core && bundle install && bundle exec rspec
+# rabes-core
+cd rabes-core && bundle install && bundle exec rspec
 
-# rakka-rails (boots a minimal Rails app to test the Railtie and generators)
-cd rakka-rails && bundle install && bundle exec rspec
+# rabes-rails (boots a minimal Rails app to test the Railtie and generators)
+cd rabes-rails && bundle install && bundle exec rspec
 
 # sample app
 cd examples/auction_house && bundle install && bin/rails db:setup && bin/rails test
@@ -38,7 +38,7 @@ cd examples/auction_house && bundle install && bin/rails db:setup && bin/rails t
 
 ## Demo scripts
 
-Run them with `cd rakka-core && ruby examples/<file>`. Only `postgres_demo.rb` needs PostgreSQL. Their output is in Japanese.
+Run them with `cd rabes-core && ruby examples/<file>`. Only `postgres_demo.rb` needs PostgreSQL. Their output is in Japanese.
 
 | File | Shows |
 |---|---|

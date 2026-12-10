@@ -15,7 +15,7 @@ nav_order: 2
 |---|---|
 | Ruby | 4.0 以上（`Ractor::Port` を使う） |
 | データベース | PostgreSQL（`pg` gem）。Ractor から使えないドライバ（`sqlite3`、`mysql2`）には対応しない |
-| Rails（rakka-rails） | 7.0 以上。サンプルアプリは 8.1 で確認 |
+| Rails（rabes-rails） | 7.0 以上。サンプルアプリは 8.1 で確認 |
 
 テストやデモではメモリ上の EventStore を使えるので、PostgreSQL は無くても動きます。
 
@@ -25,15 +25,15 @@ nav_order: 2
 
 ```ruby
 # Gemfile
-gem "rakka"
+gem "rabes"
 
 # Rails で使う場合
-gem "rakka-rails"
+gem "rabes-rails"
 ```
 
 ## 集約を定義する
 
-`Rakka::PersistentActor` を継承し、3つのメソッドを書きます。
+`Rabes::PersistentActor` を継承し、3つのメソッドを書きます。
 
 | メソッド | 役割 |
 |---|---|
@@ -42,7 +42,7 @@ gem "rakka-rails"
 | `apply_event(event, state)` | イベントを状態に適用して、新しい状態を返す（純粋関数） |
 
 ```ruby
-class BankAccount < Rakka::PersistentActor
+class BankAccount < Rabes::PersistentActor
   # Commands
   Deposit = Data.define(:amount)
   Withdraw = Data.define(:amount)
@@ -87,12 +87,12 @@ end
 ## 設定する
 
 ```ruby
-Rakka.configure do |c|
+Rabes.configure do |c|
   # メモリ（テスト用）
-  c.event_store = Rakka::EventStore::Memory.new
+  c.event_store = Rabes::EventStore::Memory.new
 
-  # PostgreSQL（本番用）。テーブルは Rakka::EventStore::Postgres.create_schema で作れる
-  # c.event_store = Rakka::EventStore::Postgres.new(host: "localhost", dbname: "myapp", user: "app", password: "...")
+  # PostgreSQL（本番用）。テーブルは Rabes::EventStore::Postgres.create_schema で作れる
+  # c.event_store = Rabes::EventStore::Postgres.new(host: "localhost", dbname: "myapp", user: "app", password: "...")
 end
 ```
 
@@ -123,19 +123,19 @@ account.balance        # => 1000
 |---|---|
 | `send_command_sync` | `[:ok, event]`（複数なら `[:ok, [e1, e2]]`）/ `[:rejected, reason]` / `[:noop]` |
 | `send_command` | 返信を待たない（fire & forget） |
-| `handle` / `apply_event` が例外を投げた | `Rakka::ActorCrashed` |
-| メールボックスが満杯 | `Rakka::MailboxFull` |
-| シャードが止まっている | `Rakka::ShardUnavailable` |
+| `handle` / `apply_event` が例外を投げた | `Rabes::ActorCrashed` |
+| メールボックスが満杯 | `Rabes::MailboxFull` |
+| シャードが止まっている | `Rabes::ShardUnavailable` |
 
 ## イベントを購読する
 
 ```ruby
-Rakka.subscribe(BankAccount::MoneyDeposited) do |event, metadata|
+Rabes.subscribe(BankAccount::MoneyDeposited) do |event, metadata|
   # metadata: { stream_id: "BankAccount-account-123", actor_id: "account-123", version: 3 }
   puts "#{metadata[:actor_id]} に #{event.amount} 入金"
 end
 
-Rakka.subscribe_all { |event, metadata| ... } # すべてのイベント
+Rabes.subscribe_all { |event, metadata| ... } # すべてのイベント
 ```
 
 {: .warning }

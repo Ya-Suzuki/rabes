@@ -30,10 +30,10 @@ An actor in memory is not a single-writer guarantee; it is a cached state plus i
 
 ## Snapshots
 
-As events pile up, replaying all of them on every recovery gets slow. Rakka saves the state every `snapshot_every` events (100 by default) and replays only the events after the latest snapshot. Recovering a 10,000-event stream from PostgreSQL went from about 28 ms to 0.3 ms.
+As events pile up, replaying all of them on every recovery gets slow. Rabes saves the state every `snapshot_every` events (100 by default) and replays only the events after the latest snapshot. Recovering a 10,000-event stream from PostgreSQL went from about 28 ms to 0.3 ms.
 
 ```ruby
-class Ledger < Rakka::PersistentActor
+class Ledger < Rabes::PersistentActor
   snapshot_every 500    # a different interval for this class (nil disables)
   snapshot_schema 2     # bump when the state shape or apply_event changes
 end
@@ -42,7 +42,7 @@ end
 - Only the latest snapshot per stream is kept. Events are never deleted
 - Snapshots with a different `snapshot_schema` are ignored and the state is rebuilt from events
 - Treat snapshots as a disposable cache: a failed save only warns, and an unreadable one counts as missing
-- PostgreSQL stores them in `rakka_snapshots` with Marshal, so state must be marshalable
+- PostgreSQL stores them in `rabes_snapshots` with Marshal, so state must be marshalable
 
 {: .warning }
 Bump `snapshot_schema` whenever a change alters what `apply_event` produces. Otherwise actors recover from state built with the old meaning.

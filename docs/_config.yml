@@ -1,4 +1,4 @@
-title: Rakka
+title: Rabes
 description: Ruby 4.0 の Ractor で動くアクター型イベントソーシングライブラリ
 lang: ja
 
@@ -21,7 +21,7 @@ plugins:
   - jekyll-include-cache
   - jekyll-seo-tag
 
-color_scheme: rakka
+color_scheme: rabes
 
 # 注記。色は _sass/custom/setup.scss の $shu / $sumi / $kitsune。見出し（メモ・Note など）は言語で変わるので custom.scss で付ける
 callouts:
@@ -40,12 +40,12 @@ search:
   tokenizer_separator: /[\s\-/、。（）「」・]+/
 
 aux_links:
-  GitHub: https://github.com/Ya-Suzuki/rakka
+  GitHub: https://github.com/Ya-Suzuki/rabes
 aux_links_new_tab: true
 
 gh_edit_link: true
 gh_edit_link_text: このページを編集
-gh_edit_repository: https://github.com/Ya-Suzuki/rakka
+gh_edit_repository: https://github.com/Ya-Suzuki/rabes
 gh_edit_branch: main
 gh_edit_source: docs
 gh_edit_view_mode: edit

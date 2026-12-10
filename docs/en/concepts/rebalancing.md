@@ -12,7 +12,7 @@ nav_order: 3
 
 ## Why it is needed
 
-Hashing spreads actors evenly when there are many of them. But when busy actors happen to land on the same shard, that shard backs up while other cores sit idle. Rakka moves waiting actors, mailbox and all, to idle shards.
+Hashing spreads actors evenly when there are many of them. But when busy actors happen to land on the same shard, that shard backs up while other cores sit idle. Rabes moves waiting actors, mailbox and all, to idle shards.
 
 Sixteen CPU-bound actors all hashed to one shard, on four cores:
 

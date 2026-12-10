@@ -7,7 +7,7 @@ description: Ruby 4.0 の Ractor で動くアクター型イベントソーシ�
 ---
 
 ```ruby
-class BankAccount < Rakka::PersistentActor
+class BankAccount < Rabes::PersistentActor
   Deposit        = Data.define(:amount)
   MoneyDeposited = Data.define(:amount)
 

@@ -12,9 +12,9 @@ nav_order: 7
 ## 構成
 
 ```
-rakka/
-├── rakka-core/               # コアライブラリ (gem "rakka")
-├── rakka-rails/              # Rails統合 (gem "rakka-rails")
+rabes/
+├── rabes-core/               # コアライブラリ (gem "rabes")
+├── rabes-rails/              # Rails統合 (gem "rabes-rails")
 ├── examples/auction_house/   # Railsのサンプルアプリ
 └── docs/                     # このサイト（GitHub Pages）
 ```
@@ -26,11 +26,11 @@ rakka/
 ```bash
 docker compose up -d   # PostgreSQL
 
-# rakka-core
-cd rakka-core && bundle install && bundle exec rspec
+# rabes-core
+cd rabes-core && bundle install && bundle exec rspec
 
-# rakka-rails（最小の Rails アプリを起動して、Railtie とジェネレータを検証する）
-cd rakka-rails && bundle install && bundle exec rspec
+# rabes-rails（最小の Rails アプリを起動して、Railtie とジェネレータを検証する）
+cd rabes-rails && bundle install && bundle exec rspec
 
 # サンプルアプリ
 cd examples/auction_house && bundle install && bin/rails db:setup && bin/rails test
@@ -38,7 +38,7 @@ cd examples/auction_house && bundle install && bin/rails db:setup && bin/rails t
 
 ## デモスクリプト
 
-`cd rakka-core && ruby examples/<ファイル名>` で実行します。`postgres_demo.rb` 以外は PostgreSQL 不要です。
+`cd rabes-core && ruby examples/<ファイル名>` で実行します。`postgres_demo.rb` 以外は PostgreSQL 不要です。
 
 | ファイル | 内容 |
 |---|---|

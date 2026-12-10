@@ -6,7 +6,7 @@ nav_order: 5
 # サンプルアプリ（Auction House）
 {: .no_toc }
 
-[`examples/auction_house`](https://github.com/Ya-Suzuki/rakka/tree/main/examples/auction_house) は、ネットオークションを題材にした Rails 8.1 のアプリです。
+[`examples/auction_house`](https://github.com/Ya-Suzuki/rabes/tree/main/examples/auction_house) は、ネットオークションを題材にした Rails 8.1 のアプリです。
 
 1. TOC
 {:toc}
@@ -54,7 +54,7 @@ bin/rails auction:bidding_war     # 20人 × 10回、同じ出品に同時に入
 
 ## 読みモデル
 
-一覧とランキングは、書き込みとは別のテーブル（`auction_listings` / `bids`）から表示しています。イベントを購読して更新する [`Projections.apply`](https://github.com/Ya-Suzuki/rakka/blob/main/examples/auction_house/app/projections/projections.rb) は、ストリームごとに反映済みの version を `stream_checkpoints` テーブルに持ち、読みモデルと同じトランザクションで更新します。
+一覧とランキングは、書き込みとは別のテーブル（`auction_listings` / `bids`）から表示しています。イベントを購読して更新する [`Projections.apply`](https://github.com/Ya-Suzuki/rabes/blob/main/examples/auction_house/app/projections/projections.rb) は、ストリームごとに反映済みの version を `stream_checkpoints` テーブルに持ち、読みモデルと同じトランザクションで更新します。
 
 | 起きること | 動作 |
 |---|---|
@@ -63,7 +63,7 @@ bin/rails auction:bidding_war     # 20人 × 10回、同じ出品に同時に入
 | 複数のプロセスが同じ出品のイベントを発行した | チェックポイントの行ロックで順に反映される |
 | 集計方法を変えた・読みモデルを足した | `bin/rails projections:rebuild` で全イベントから作り直す |
 
-Rakka のイベント配送は at-most-once ですが、この形にすれば読みモデルは取りこぼしません。
+Rabes のイベント配送は at-most-once ですが、この形にすれば読みモデルは取りこぼしません。
 
 ## 集約のテスト
 

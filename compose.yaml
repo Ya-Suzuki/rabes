@@ -2,9 +2,9 @@ services:
   postgres:
     image: postgres:16
     environment:
-      POSTGRES_USER: rakka
-      POSTGRES_PASSWORD: rakka
-      POSTGRES_DB: rakka_development
+      POSTGRES_USER: rabes
+      POSTGRES_PASSWORD: rabes
+      POSTGRES_DB: rabes_development
     ports:
       - "5432:5432"
     volumes:

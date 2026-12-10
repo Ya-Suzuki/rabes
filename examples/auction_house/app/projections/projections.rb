@@ -1,6 +1,6 @@
 # イベント → 読みモデル。
 #
-# ライブ更新（Rakka.subscribe_all から呼ばれる）も、作り直し（rebuild!）も同じ
+# ライブ更新（Rabes.subscribe_all から呼ばれる）も、作り直し（rebuild!）も同じ
 # apply を通る。ストリームごとに「どのversionまで反映したか」を stream_checkpoints に
 # 持ち、同じトランザクションで読みモデルと一緒に更新するので:
 #

@@ -4,14 +4,14 @@ Claude Code (claude.ai/code) 向けのプロジェクトガイダンス。
 
 ## プロジェクト概要
 
-**Rakka** (Ractor + Akka) - Ruby 4.0のRactorを使ったアクターベースのイベントソーシングライブラリ。
+**Rabes**（レイブズ。**R**uby **A**ctor-**B**ased **E**vent **S**ourcing。熱狂の raves も掛けている） - Ruby 4.0のRactorを使ったアクターベースのイベントソーシングライブラリ。
 
 ## パッケージ構成
 
 ```
-rakka/
-├── rakka-core/               # コアライブラリ (gem "rakka")
-├── rakka-rails/              # Rails統合 (gem "rakka-rails")
+rabes/
+├── rabes-core/               # コアライブラリ (gem "rabes")
+├── rabes-rails/              # Rails統合 (gem "rabes-rails")
 ├── examples/auction_house/   # Railsのサンプルアプリ（オークション）。上の2つをpathで参照する
 └── docs/                     # ドキュメントサイト（GitHub Pages、Jekyll + Just the Docs）。日本語はルート、英語は docs/en/ の同じパス。編集の注意は docs/README.md
 ```
@@ -19,20 +19,20 @@ rakka/
 ## コマンド
 
 ```bash
-# rakka-core開発
-cd rakka-core
+# rabes-core開発
+cd rabes-core
 bundle install
 bundle exec rspec
 
 # PostgreSQLを使ったテスト（接続できない場合、postgres_specはスキップされる）
 docker compose up -d
-bundle exec rspec spec/rakka/event_store/postgres_spec.rb
+bundle exec rspec spec/rabes/event_store/postgres_spec.rb
 ruby examples/postgres_demo.rb
 ```
 
 ```bash
-# rakka-rails開発（最小のRailsアプリを起動してRailtieとジェネレータを検証する）
-cd rakka-rails
+# rabes-rails開発（最小のRailsアプリを起動してRailtieとジェネレータを検証する）
+cd rabes-rails
 bundle install
 bundle exec rspec
 ```
@@ -50,7 +50,7 @@ bin/rails server
 
 **アクター ≠ Ractor**。Ractorはシャード数（≒コア数）だけ作り、アクターはシャードRactor内のHashエントリ（behavior + state + version）として同居する（Akkaのディスパッチャ方式）。アクター数を増やしてもRactorは増えない。アクターの置き場所は `crc32(stream_id)` で決まるホームが基本で、負荷が偏ると空いているシャードへ移される。
 
-### コアコンポーネント (rakka-core/lib/rakka/)
+### コアコンポーネント (rabes-core/lib/rabes/)
 
 | ファイル | 役割 |
 |---------|------|
@@ -93,7 +93,7 @@ EventBus (Main Thread) → subscribers
 ### アクター間メッセージング
 
 - `handle` の中で他のアクターのハンドルを作り、`send_command` を使うメソッドを呼ぶと送れる（`OtherActor.new(id).do_later(...)`）
-- シャードRactor内では、ハンドルの送信先は `Ractor.current[:rakka_context]`（そのシャードの `Shard::Outbox`）になる
+- シャードRactor内では、ハンドルの送信先は `Ractor.current[:rabes_context]`（そのシャードの `Shard::Outbox`）になる
 - Outboxに溜めたメッセージは、イベントの永続化が成功した後に router port → メインRactorのrouterスレッド → 宛先シャードの順で配送される。競合でやり直した回・クラッシュした回の分は送られない
 - 配送は at-most-once（永続化の直後にプロセスが落ちると失われる）。確実に届けたい連携はイベントを購読する側（EventBus）で行う
 - `handle` の中から `send_command_sync` / `state` は使えない（シャードが止まるため例外になる）。`apply_event` / `initial_state` からは送れない
@@ -130,7 +130,7 @@ EventBus (Main Thread) → subscribers
 - 復元は `journal.recover(stream_id, schema)` の1回で「スナップショット + 以降のイベント」を受け取り、スナップショットの state から以降のイベントだけ再生する
 - クラスごとの指定: `snapshot_every 500` / `snapshot_every nil`（無効）。`snapshot_schema 2` で番号を上げると、古い番号のスナップショットは無視される（state の形や `apply_event` の意味を変えたときに上げる）
 - スナップショットは消しても壊れても困らないキャッシュ。保存の失敗は警告だけ、読めないものは無いものとして扱う
-- PostgreSQLでは `rakka_snapshots` テーブルに Marshal で保存する（JSONだとキーの型やDataが戻らないため）
+- PostgreSQLでは `rabes_snapshots` テーブルに Marshal で保存する（JSONだとキーの型やDataが戻らないため）
 
 ### 障害処理（2層）
 
@@ -151,13 +151,13 @@ result = reply_port.receive  # ブロック
 ractor.send([:command, actor_class, id, stream_id, cmd, nil])
 ```
 
-### rakka-rails
+### rabes-rails
 
-- `config.rakka`（`config/initializers/rakka.rb`）の内容を `Rakka::Rails.apply` が `Rakka.configure` に渡す。渡す項目は `Rakka::Rails::SETTINGS`。本体に設定項目を足したらここにも足す
+- `config.rabes`（`config/initializers/rabes.rb`）の内容を `Rabes::Rails.apply` が `Rabes.configure` に渡す。渡す項目は `Rabes::Rails::SETTINGS`。本体に設定項目を足したらここにも足す
 - 反映は `after_initialize` で行う（`config/initializers` はRailtieのinitializerより後に読まれるため）
-- ジェネレータは `lib/rakka/rails/generators/` にあり、Railsの探索パス外なので Railtie の `generators` ブロックで読み込む
-- イベントハンドラは `Rakka.event_bus.around_publish` で Rails の executor に包んで呼ぶ（DB接続の返却、再読み込みとの排他）
-- コードの再読み込み前（`reloader.before_class_unload`）に `Rakka.shutdown` する。シャードが古いクラスのアクターを持ったままだと、再読み込み後の最初のコマンドがパターンマッチに失敗するため
+- ジェネレータは `lib/rabes/rails/generators/` にあり、Railsの探索パス外なので Railtie の `generators` ブロックで読み込む
+- イベントハンドラは `Rabes.event_bus.around_publish` で Rails の executor に包んで呼ぶ（DB接続の返却、再読み込みとの排他）
+- コードの再読み込み前（`reloader.before_class_unload`）に `Rabes.shutdown` する。シャードが古いクラスのアクターを持ったままだと、再読み込み後の最初のコマンドがパターンマッチに失敗するため
 
 ## Ractor制約
 
@@ -212,15 +212,15 @@ end
 bundle exec rspec
 
 # 特定ファイル
-bundle exec rspec spec/rakka/persistent_actor_spec.rb
+bundle exec rspec spec/rabes/persistent_actor_spec.rb
 
 # 特定行
-bundle exec rspec spec/rakka/persistent_actor_spec.rb:42
+bundle exec rspec spec/rabes/persistent_actor_spec.rb:42
 ```
 
 ## 注意点
 
-- `handle` / `apply_event` / `initial_state` はシャードRactor内で実行される。メインRactorの状態（グローバル変数、非shareableな定数、`Rakka.system`）には触れないこと
+- `handle` / `apply_event` / `initial_state` はシャードRactor内で実行される。メインRactorの状態（グローバル変数、非shareableな定数、`Rabes.system`）には触れないこと
 - `handle` の中でブロックすると、同じシャードの他のアクターも待たされる（切り替えはメッセージの合間だけで、処理中のメッセージは中断できない）
 - ActorSystemは初回コマンドで起動する（fork後の各プロセスが自分のシャードを持つ）
 

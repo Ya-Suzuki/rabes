@@ -8,7 +8,7 @@
 
 ## 巻き戻し
 
-フッターの一言（散っても／また咲く）を押すと、背景が最初まで巻き戻ってから流れ直す（`assets/js/byobu.js`）。ブラウザは動画を逆向きに再生できないので、逆向きに書き出したもう1本（`rakka-rewind.mp4`）に入れ替えて早送りで流す。絵は時刻だけで決まるので、逆向きの動画は元の鏡写しになり、入れ替えても継ぎ目は出ない（元の n コマ目は、逆向きの 719 - n コマ目）。
+フッターの一言（散っても／また咲く）を押すと、背景が最初まで巻き戻ってから流れ直す（`assets/js/byobu.js`）。ブラウザは動画を逆向きに再生できないので、逆向きに書き出したもう1本（`byobu-rewind.mp4`）に入れ替えて早送りで流す。絵は時刻だけで決まるので、逆向きの動画は元の鏡写しになり、入れ替えても継ぎ目は出ない（元の n コマ目は、逆向きの 719 - n コマ目）。
 
 ## 書き出し
 
@@ -16,7 +16,7 @@
 cd docs/_video
 npm install
 npm run studio   # ブラウザで確かめながら調整する
-npm run render   # ../assets/video/ に rakka.mp4、逆向きの rakka-rewind.mp4、最初のコマの rakka.jpg を書き出す
+npm run render   # ../assets/video/ に byobu.mp4、逆向きの byobu-rewind.mp4、最初のコマの byobu.jpg を書き出す
 ```
 
 Remotion が Chrome を取得できない環境では、`--browser-executable` で手元の Chrome（headless shell）を指定する。

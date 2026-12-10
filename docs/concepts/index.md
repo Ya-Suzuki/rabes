@@ -7,7 +7,7 @@ permalink: /concepts/
 
 # 仕組み
 
-Rakka の内部がどう動いているかの説明です。使うだけなら [はじめに](../getting-started.html) で足りますが、性能や障害時の挙動を考えるときに役立ちます。
+Rabes の内部がどう動いているかの説明です。使うだけなら [はじめに](../getting-started.html) で足りますが、性能や障害時の挙動を考えるときに役立ちます。
 
 ```
  BankAccount.new(id)          ハンドル（Ractorなし）

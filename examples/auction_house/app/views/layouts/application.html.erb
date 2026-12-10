@@ -15,7 +15,7 @@
     <header class="site-header">
       <div class="container site-header__inner">
         <%= link_to "Auction House", root_path, class: "brand" %>
-        <span class="brand-sub">Rakka + Rails のイベントソーシング・サンプル</span>
+        <span class="brand-sub">Rabes + Rails のイベントソーシング・サンプル</span>
         <%= form_with url: session_path, method: :patch, class: "who" do |f| %>
           <label for="name">あなた</label>
           <%= f.text_field :name, id: "name", value: current_user, size: 12 %>

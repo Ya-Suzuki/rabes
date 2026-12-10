@@ -30,10 +30,10 @@ EventStore はイベントの保存先です。各シャード Ractor は EventS
 
 ## スナップショット
 
-イベントが増えると、復元のたびに全イベントを再生するのが重くなります。Rakka は `snapshot_every`（既定 100）イベントごとに状態を保存し、復元時はそこから後のイベントだけを再生します。PostgreSQL で 10,000 イベントのストリームを復元する時間は、約 28ms から 0.3ms になりました。
+イベントが増えると、復元のたびに全イベントを再生するのが重くなります。Rabes は `snapshot_every`（既定 100）イベントごとに状態を保存し、復元時はそこから後のイベントだけを再生します。PostgreSQL で 10,000 イベントのストリームを復元する時間は、約 28ms から 0.3ms になりました。
 
 ```ruby
-class Ledger < Rakka::PersistentActor
+class Ledger < Rabes::PersistentActor
   snapshot_every 500    # このクラスだけ間隔を変える（nil で無効）
   snapshot_schema 2     # state の形や apply_event の意味を変えたら上げる
 end
@@ -42,7 +42,7 @@ end
 - スナップショットはストリームごとに最新の1つだけ。イベントは消さない
 - `snapshot_schema` の番号が違う古いスナップショットは使われず、イベントの再生で作り直される
 - 消しても壊れても困らないキャッシュとして扱う。保存の失敗は警告だけ、読めないものは無いものとして扱う
-- PostgreSQL では `rakka_snapshots` テーブルに Marshal で保存する。state は Marshal できるオブジェクトであること
+- PostgreSQL では `rabes_snapshots` テーブルに Marshal で保存する。state は Marshal できるオブジェクトであること
 
 {: .warning }
 `apply_event` の結果が変わる変更をしたら、`snapshot_schema` を上げてください。上げないと、古い意味で作られた状態から復元されます。

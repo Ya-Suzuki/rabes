@@ -34,9 +34,9 @@ GitHub Pages で公開するドキュメントのソース（Jekyll + [Just the 
 |---|---|
 | `_layouts/landing.html` / `assets/css/landing.css` | トップページ（サイドバーなしの専用レイアウト）。文言は `_data/landing.yml`、`index.md`（英語は `en/index.md`）の本文はコード例の欄に入る |
 | `_sass/custom/setup.scss` | 色の名前（和紙・墨・朱など）と注記の色 |
-| `_sass/color_schemes/rakka.scss` | テーマの変数への割り当て（`_config.yml` の `color_scheme: rakka`） |
+| `_sass/color_schemes/rabes.scss` | テーマの変数への割り当て（`_config.yml` の `color_scheme: rabes`） |
 | `_sass/custom/custom.scss` | ドキュメントページの見た目（明朝の見出し、墨のコードブロック、注記など） |
-| `_includes/title.html` | サイドバーの題字（落款 + Rakka） |
+| `_includes/title.html` | サイドバーの題字（落款 + Rabes） |
 | `_video/` → `assets/video/` | トップページの背景動画（Remotion）。屏風に花びらが散り、水面に落ちて波紋が広がる。フッターの一言（散っても／また咲く）を押すと、逆向きの動画で最初まで巻き戻してから流れ直す（`assets/js/byobu.js`）。書き出しは `cd _video && npm install && npm run render`（`_video/README.md`） |
 
 - `.scss` には ASCII 以外の文字を書かない。Sass はビルド環境の既定の文字コードで読むので、UTF-8 でない環境では日本語のコメントでビルドが止まる。注記の見出し（`_config.yml` の `callouts`）も CSS のエスケープで書いている

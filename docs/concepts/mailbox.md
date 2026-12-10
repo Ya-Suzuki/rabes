@@ -31,7 +31,7 @@ busy busy other busy busy busy busy
 
 | 送り方 | 満杯のとき |
 |---|---|
-| `send_command_sync` | `Rakka::MailboxFull` |
+| `send_command_sync` | `Rabes::MailboxFull` |
 | `send_command` | 警告を出して破棄 |
 
 ## アクター間メッセージング

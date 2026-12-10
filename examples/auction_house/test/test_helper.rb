@@ -4,23 +4,23 @@ require "rails/test_help"
 
 module ActiveSupport
   class TestCase
-    # Rakkaのシャード（Ractor）とイベントの発行スレッドはプロセスに1つずつなので、並列実行しない
+    # Rabesのシャード（Ractor）とイベントの発行スレッドはプロセスに1つずつなので、並列実行しない
     parallelize(workers: 1)
 
-    # イベントはRakkaが自分のコネクションで書くので、テストのトランザクションでは
+    # イベントはRabesが自分のコネクションで書くので、テストのトランザクションでは
     # 巻き戻らない。読みモデルと合わせるため、テストごとに全部消す
     self.use_transactional_tests = false
 
     setup do
       ActiveRecord::Base.connection.execute(
-        "TRUNCATE rakka_events, rakka_snapshots, auction_listings, bids, stream_checkpoints"
+        "TRUNCATE rabes_events, rabes_snapshots, auction_listings, bids, stream_checkpoints"
       )
     end
 
     # このテストで書いたイベントが読みモデルに反映され終わってから次へ進む
     # （反映が後から届くと、次のテストのデータに混ざる）
     teardown do
-      Rakka.shutdown # メモリ上のアクターを捨てる。シャードは溜まっていた分を処理してから止まる
+      Rabes.shutdown # メモリ上のアクターを捨てる。シャードは溜まっていた分を処理してから止まる
       Projections.wait_until_caught_up
     end
 

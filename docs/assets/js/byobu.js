@@ -25,7 +25,7 @@
   start(play);
   if (!rewind || !poem || !window.Promise) return;
 
-  var FPS = 30;         // 動画のコマ数（毎秒）。_video/src/Rakka.jsx と同じ
+  var FPS = 30;         // 動画のコマ数（毎秒）。_video/src/Rabes.jsx と同じ
   var MAX_RATE = 8;     // 巻き戻しの最高速度（倍）
   var ACCEL = 5;        // 1秒ごとに上げる速度
   var BRAKE = 2.2;      // 残り1秒あたりの速度（最後はこれで減速する）

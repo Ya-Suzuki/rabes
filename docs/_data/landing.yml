@@ -43,7 +43,7 @@ ja:
     poem: [散っても, また咲く]
     vertical: true
     replay_label: 花びらを巻き戻して、もう一度散らす
-  footer: Rakka = <b>Ra</b>ctor + Ak<b>ka</b>
+  footer: Rabes = <b>R</b>uby <b>A</b>ctor-<b>B</b>ased <b>E</b>vent <b>S</b>ourcing
   nav_label: サイト
 
 en:
@@ -56,7 +56,7 @@ en:
   eyebrow: Ruby 4.0 &middot; Ractor &middot; Event Sourcing
   headline: [State falls away., Events make it]
   headline_em: bloom again.
-  lead: Rakka is an event sourcing library that runs tens of thousands of actors on Ruby's Ractors.
+  lead: Rabes is an event sourcing library that runs tens of thousands of actors on Ruby's Ractors.
   cta_primary: Get started
   cta_secondary: How it works
   tenets_title: Four traits
@@ -94,5 +94,5 @@ en:
     poem: [Petals fall., The tree remains.]
     vertical: false
     replay_label: Rewind the petals and let them fall again
-  footer: Rakka = <b>Ra</b>ctor + Ak<b>ka</b>
+  footer: Rabes = <b>R</b>uby <b>A</b>ctor-<b>B</b>ased <b>E</b>vent <b>S</b>ourcing
   nav_label: Site

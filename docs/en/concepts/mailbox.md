@@ -31,7 +31,7 @@ With `mailbox_capacity` set, an actor whose queue has reached that size accepts 
 
 | How it was sent | When the mailbox is full |
 |---|---|
-| `send_command_sync` | `Rakka::MailboxFull` |
+| `send_command_sync` | `Rabes::MailboxFull` |
 | `send_command` | Dropped with a warning |
 
 ## Messaging between actors
