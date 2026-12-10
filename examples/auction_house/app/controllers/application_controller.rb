@@ -3,8 +3,8 @@ class ApplicationController < ActionController::Base
 
   helper_method :current_user
 
-  # Rakkaの実行時エラー（メールボックス満杯、シャード停止、集約の例外など）
-  rescue_from Rakka::Error do |error|
+  # Rabesの実行時エラー（メールボックス満杯、シャード停止、集約の例外など）
+  rescue_from Rabes::Error do |error|
     redirect_back fallback_location: root_path,
                   alert: "処理できませんでした（#{error.class.name.demodulize}）。少し待ってからもう一度試してください"
   end

@@ -2,11 +2,11 @@
 
 # Root Gemfile for development
 # Each gem has its own Gemfile:
-#   - rakka-core/Gemfile
-#   - rakka-rails/Gemfile
+#   - rabes-core/Gemfile
+#   - rabes-rails/Gemfile
 
 source "https://rubygems.org"
 
 # For running examples from root
-gem "rakka", path: "rakka-core"
+gem "rabes", path: "rabes-core"
 gem "pg"

@@ -6,7 +6,7 @@ nav_order: 5
 # Sample app (Auction House)
 {: .no_toc }
 
-[`examples/auction_house`](https://github.com/Ya-Suzuki/rakka/tree/main/examples/auction_house) is a Rails 8.1 app built around online auctions. Its user interface is in Japanese.
+[`examples/auction_house`](https://github.com/Ya-Suzuki/rabes/tree/main/examples/auction_house) is a Rails 8.1 app built around online auctions. Its user interface is in Japanese.
 
 1. TOC
 {:toc}
@@ -56,7 +56,7 @@ An auction's page lists all of its events. Click one to see the state as of that
 
 ## Read models
 
-The listing index and the leaderboard come from separate tables (`auction_listings`, `bids`). [`Projections.apply`](https://github.com/Ya-Suzuki/rakka/blob/main/examples/auction_house/app/projections/projections.rb), subscribed to events, keeps the last projected version per stream in `stream_checkpoints`, updated in the same transaction as the read models.
+The listing index and the leaderboard come from separate tables (`auction_listings`, `bids`). [`Projections.apply`](https://github.com/Ya-Suzuki/rabes/blob/main/examples/auction_house/app/projections/projections.rb), subscribed to events, keeps the last projected version per stream in `stream_checkpoints`, updated in the same transaction as the read models.
 
 | What happens | Result |
 |---|---|
@@ -65,7 +65,7 @@ The listing index and the leaderboard come from separate tables (`auction_listin
 | Several processes publish events for one listing | The checkpoint row lock applies them in order |
 | The read model changed, or a new one was added | `bin/rails projections:rebuild` rebuilds from every event |
 
-Rakka delivers events at most once, but read models built this way do not miss any.
+Rabes delivers events at most once, but read models built this way do not miss any.
 
 ## Testing aggregates
 

@@ -7,7 +7,7 @@ permalink: /en/concepts/
 
 # How it works
 
-How Rakka works inside. [Get started](../getting-started.html) is enough to use it; these pages help when you reason about performance or failures.
+How Rabes works inside. [Get started](../getting-started.html) is enough to use it; these pages help when you reason about performance or failures.
 
 ```
  BankAccount.new(id)          handle (no Ractor)

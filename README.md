@@ -1,13 +1,13 @@
-# Rakka
+# Rabes
 
 **Ractor-based Actor Event Sourcing for Ruby**
 
 RubyのRactor（Ruby 4.0+）を使った、アクターベースのイベントソーシングライブラリ。
 Akkaにインスパイアされた設計で、少数のRactor上に多数の軽量アクターを載せる。
 
-名前の由来: **Ra**ctor + **Akka** = **Rakka**
+名前の由来: **R**uby **A**ctor-**B**ased **E**vent **S**ourcing。読みは「レイブズ」（/reɪbz/）で、イベントソーシングへの熱狂（raves）も掛けている。
 
-ドキュメント: https://ya-suzuki.github.io/rakka/ （仕組みの解説やよくある疑問はこちら。English: https://ya-suzuki.github.io/rakka/en/ ）
+ドキュメント: https://ya-suzuki.github.io/rabes/ （仕組みの解説やよくある疑問はこちら。English: https://ya-suzuki.github.io/rabes/en/ ）
 
 ## 特徴
 
@@ -26,9 +26,9 @@ Akkaにインスパイアされた設計で、少数のRactor上に多数の軽�
 ## パッケージ構成
 
 ```
-rakka/
-├── rakka-core/               # コアライブラリ (gem "rakka")
-├── rakka-rails/              # Rails統合 (gem "rakka-rails")
+rabes/
+├── rabes-core/               # コアライブラリ (gem "rabes")
+├── rabes-rails/              # Rails統合 (gem "rabes-rails")
 ├── examples/auction_house/   # Railsのサンプルアプリ
 └── docs/                     # ドキュメントサイト（GitHub Pages）
 ```
@@ -43,7 +43,7 @@ rakka/
 |---|---|
 | Ruby | 4.0 以上（`Ractor::Port` を使う） |
 | データベース | PostgreSQL（`pg` gem）。Ractorから使えないドライバ（`sqlite3`、`mysql2`）には対応しない |
-| Rails（rakka-rails） | 7.0 以上。サンプルアプリは 8.1 で確認 |
+| Rails（rabes-rails） | 7.0 以上。サンプルアプリは 8.1 で確認 |
 
 テストやデモではメモリ上のEventStoreを使えるので、PostgreSQLは無くても動く。
 
@@ -51,10 +51,10 @@ rakka/
 
 ```ruby
 # Gemfile
-gem "rakka"
+gem "rabes"
 
 # Rails統合が必要な場合
-gem "rakka-rails"
+gem "rabes-rails"
 ```
 
 ## 基本的な使い方
@@ -62,7 +62,7 @@ gem "rakka-rails"
 ### 1. Aggregateの定義
 
 ```ruby
-class BankAccount < Rakka::PersistentActor
+class BankAccount < Rabes::PersistentActor
   # Commands
   Deposit = Data.define(:amount)
   Withdraw = Data.define(:amount)
@@ -115,12 +115,12 @@ end
 ### 2. 設定とEventStore
 
 ```ruby
-Rakka.configure do |c|
+Rabes.configure do |c|
   # メモリ（テスト用）
-  c.event_store = Rakka::EventStore::Memory.new
+  c.event_store = Rabes::EventStore::Memory.new
 
   # PostgreSQL（本番用）
-  c.event_store = Rakka::EventStore::Postgres.new(
+  c.event_store = Rabes::EventStore::Postgres.new(
     host: "localhost",
     dbname: "myapp",
     user: "postgres",
@@ -153,7 +153,7 @@ puts recovered.balance  # => 700
 ### 4. イベントハンドラ
 
 ```ruby
-Rakka.subscribe(BankAccount::MoneyDeposited) do |event, metadata|
+Rabes.subscribe(BankAccount::MoneyDeposited) do |event, metadata|
   # metadata: { stream_id: "BankAccount-account-123", actor_id: "account-123", version: 3 }
   puts "#{metadata[:actor_id]} に #{event.amount} 入金"
 end
@@ -168,7 +168,7 @@ end
 集約の定義。インスタンスはRactorを持たない軽いハンドルで、コマンドはシャードRactorに転送される。
 
 ```ruby
-class MyActor < Rakka::PersistentActor
+class MyActor < Rabes::PersistentActor
   def initial_state       # 初期状態
   def handle(cmd, state)  # コマンド処理 → [:persist, event, ...] | [:reject, reason] | [:noop]
   def apply_event(e, s)   # イベント適用 → 新しい状態
@@ -176,29 +176,29 @@ end
 ```
 
 `send_command_sync` の戻り値は `[:ok, event]` / `[:rejected, reason]` / `[:noop]`。
-`handle` / `apply_event` が例外を投げた場合は `Rakka::ActorCrashed` が呼び出し側に上がる。
+`handle` / `apply_event` が例外を投げた場合は `Rabes::ActorCrashed` が呼び出し側に上がる。
 
 ### ActorSystem
 
 シャードRactorの集合。`stream_id` のハッシュでシャード（ホーム）を決め、同じ集約のコマンドは1つのシャードで直列に処理される。
 
 ```ruby
-Rakka.system.stats
+Rabes.system.stats
 # => { shard_count: 4, active_count: 1234, queued: 0, dropped: 0,
 #      migrations: 0, relocated: 0, restarts: {}, shards: [...] }
 
 # 明示的に作ることもできる
-system = Rakka::ActorSystem.new(event_store: store, shard_count: 2)
+system = Rabes::ActorSystem.new(event_store: store, shard_count: 2)
 account = BankAccount.new("account-123", system: system)
 ```
 
-デフォルトの `Rakka.system` は最初のコマンドで起動する。
+デフォルトの `Rabes.system` は最初のコマンドで起動する。
 
 ### メールボックス
 
 メールボックスはアクターごとに持つ。シャードは、メッセージを持つアクターを順番に `throughput` 件ずつ処理する（Akkaのディスパッチャと同じ方式）。あるアクターにコマンドが大量に溜まっていても、同じシャードの他のアクターは `throughput` 件ごとに順番が回ってくる。同じアクター宛てのメッセージは必ず到着順に処理される。
 
-`mailbox_capacity` を設定すると、溜まっているメッセージがその数に達したアクターは新しいメッセージを受け付けなくなる。`send_command_sync` は `Rakka::MailboxFull` を上げ、`send_command` は警告を出して破棄する。処理が追いつかないときにメモリを使い続ける代わりに、送り手に過負荷を伝える。
+`mailbox_capacity` を設定すると、溜まっているメッセージがその数に達したアクターは新しいメッセージを受け付けなくなる。`send_command_sync` は `Rabes::MailboxFull` を上げ、`send_command` は警告を出して破棄する。処理が追いつかないときにメモリを使い続ける代わりに、送り手に過負荷を伝える。
 
 ### リバランス
 
@@ -237,7 +237,7 @@ end
 ```
 
 - 送信は、そのコマンドのイベントが永続化された後に行われる。コマンドが例外で落ちた場合は送られない
-- 配送は at-most-once。永続化の直後にプロセスが落ちると失われるので、確実に届けたい連携はイベントハンドラ（`Rakka.subscribe`）側で行う
+- 配送は at-most-once。永続化の直後にプロセスが落ちると失われるので、確実に届けたい連携はイベントハンドラ（`Rabes.subscribe`）側で行う
 - `handle` の中で返信を待つこと（`send_command_sync` / `state`）はできない
 
 ### EventStore
@@ -251,10 +251,10 @@ end
 
 ### スナップショット
 
-イベントが増えると、復元（Passivation後、再起動後、リバランス後）のたびに全イベントを再生するのが重くなる。Rakkaは `snapshot_every` イベントごとにアクターの状態を保存し、復元時はそこから後のイベントだけを再生する。
+イベントが増えると、復元（Passivation後、再起動後、リバランス後）のたびに全イベントを再生するのが重くなる。Rabesは `snapshot_every` イベントごとにアクターの状態を保存し、復元時はそこから後のイベントだけを再生する。
 
 ```ruby
-class Ledger < Rakka::PersistentActor
+class Ledger < Rabes::PersistentActor
   snapshot_every 500    # このクラスだけ間隔を変える（nil で無効）
   snapshot_schema 2     # state の形や apply_event の意味を変えたら上げる
 end
@@ -262,7 +262,7 @@ end
 
 - スナップショットはストリームごとに最新の1つだけ。イベントは消さない
 - `snapshot_schema` の番号が違う古いスナップショットは使われず、イベントの再生で作り直される
-- PostgreSQLでは `rakka_snapshots` テーブルに保存する（`Postgres.create_schema` が作成）。state は Marshal で保存するので、Marshal できるオブジェクトであること
+- PostgreSQLでは `rabes_snapshots` テーブルに保存する（`Postgres.create_schema` が作成）。state は Marshal で保存するので、Marshal できるオブジェクトであること
 
 ### Passivation
 
@@ -284,11 +284,11 @@ account.stop  # 明示的に解放
 イベントが永続化された後に、メインRactorのスレッドでハンドラを呼び出す。非同期コマンド（`send_command`）でも呼ばれる。
 
 ```ruby
-Rakka.subscribe(SomeEvent) { |event, metadata| ... }
-Rakka.subscribe_all { |event, metadata| ... }  # 全イベント
+Rabes.subscribe(SomeEvent) { |event, metadata| ... }
+Rabes.subscribe_all { |event, metadata| ... }  # 全イベント
 
-# ハンドラの呼び出しを包む（rakka-railsはRailsのexecutorで包んでいる）
-Rakka.event_bus.around_publish { |publish| SomeLock.synchronize { publish.call } }
+# ハンドラの呼び出しを包む（rabes-railsはRailsのexecutorで包んでいる）
+Rabes.event_bus.around_publish { |publish| SomeLock.synchronize { publish.call } }
 ```
 
 - 配送は at-most-once（「基本的な使い方 4」を参照）
@@ -302,13 +302,13 @@ Rakka.event_bus.around_publish { |publish| SomeLock.synchronize { publish.call }
 # PostgreSQL起動（Docker）。無くてもPostgreSQL以外のテストは動く（該当スペックはスキップ）
 docker compose up -d
 
-# rakka-core
-cd rakka-core
+# rabes-core
+cd rabes-core
 bundle install
 bundle exec rspec
 
-# rakka-rails（最小のRailsアプリを起動して、Railtieとジェネレータを検証する）
-cd rakka-rails
+# rabes-rails（最小のRailsアプリを起動して、Railtieとジェネレータを検証する）
+cd rabes-rails
 bundle install
 bundle exec rspec
 
@@ -319,9 +319,9 @@ bin/rails db:setup
 bin/rails test
 ```
 
-### デモスクリプト（rakka-core/examples）
+### デモスクリプト（rabes-core/examples）
 
-`cd rakka-core && ruby examples/<ファイル名>` で実行する。`postgres_demo.rb` 以外はPostgreSQL不要。
+`cd rabes-core && ruby examples/<ファイル名>` で実行する。`postgres_demo.rb` 以外はPostgreSQL不要。
 
 | ファイル | 内容 |
 |---|---|
@@ -366,24 +366,24 @@ bin/rails test
 ### Railsで使う場合
 
 ```bash
-rails generate rakka:install          # マイグレーション（events / snapshots）と config/initializers/rakka.rb
+rails generate rabes:install          # マイグレーション（events / snapshots）と config/initializers/rabes.rb
 rails db:migrate
-rails generate rakka:aggregate Order  # app/aggregates/order.rb
+rails generate rabes:aggregate Order  # app/aggregates/order.rb
 ```
 
-`config/initializers/rakka.rb` の `config.rakka` に書いた設定（`shard_count` / `passivate_after` / `max_actors_per_shard` / `throughput` / `mailbox_capacity` / `snapshot_every` / `rebalance`）がRakka本体に渡る。接続先は `database.yml` から取る。既存のアプリにスナップショット用のテーブルだけ足す場合は `rails rakka:create_schema`（無いテーブルだけ作る）。
+`config/initializers/rabes.rb` の `config.rabes` に書いた設定（`shard_count` / `passivate_after` / `max_actors_per_shard` / `throughput` / `mailbox_capacity` / `snapshot_every` / `rebalance`）がRabes本体に渡る。接続先は `database.yml` から取る。既存のアプリにスナップショット用のテーブルだけ足す場合は `rails rabes:create_schema`（無いテーブルだけ作る）。
 
 ```ruby
-# config/initializers/rakka.rb
-Rails.application.config.rakka = {
+# config/initializers/rabes.rb
+Rails.application.config.rabes = {
   shard_count: 4,
   snapshot_every: 100
 }
 
-Rakka.subscribe_all { |event, metadata| Projections.apply(event, metadata) }
+Rabes.subscribe_all { |event, metadata| Projections.apply(event, metadata) }
 ```
 
-rakka-railsが自動で行うこと:
+rabes-railsが自動で行うこと:
 
 - イベントハンドラをRailsのexecutorで包んで呼ぶ（DB接続の返却、コードの再読み込みとの排他）
 - 開発環境でコードを再読み込みする前にActorSystemを止める。次のコマンドで作り直され、アクターはイベントから戻る（止めないと、シャードに残った古いクラスのアクターで最初のコマンドが失敗する）

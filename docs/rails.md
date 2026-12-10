@@ -13,36 +13,36 @@ nav_order: 4
 
 ```ruby
 # Gemfile
-gem "rakka"
-gem "rakka-rails"
+gem "rabes"
+gem "rabes-rails"
 ```
 
 ```bash
-bin/rails generate rakka:install          # マイグレーション（events / snapshots）と config/initializers/rakka.rb
+bin/rails generate rabes:install          # マイグレーション（events / snapshots）と config/initializers/rabes.rb
 bin/rails db:migrate
-bin/rails generate rakka:aggregate Order  # app/aggregates/order.rb
+bin/rails generate rabes:aggregate Order  # app/aggregates/order.rb
 ```
 
-接続先は `database.yml` から取ります。既存のアプリにテーブルだけ足すなら `bin/rails rakka:create_schema`（無いテーブルだけ作る）、今の設定は `bin/rails rakka:info` で確認できます。
+接続先は `database.yml` から取ります。既存のアプリにテーブルだけ足すなら `bin/rails rabes:create_schema`（無いテーブルだけ作る）、今の設定は `bin/rails rabes:info` で確認できます。
 
 ## 設定
 
 ```ruby
-# config/initializers/rakka.rb
-Rails.application.config.rakka = {
+# config/initializers/rabes.rb
+Rails.application.config.rabes = {
   shard_count: 4,
   snapshot_every: 100,
   database_config_name: :primary, # database.yml のどの設定を使うか
-  auto_configure: true            # false にすると Rakka.configure を自分で書く
+  auto_configure: true            # false にすると Rabes.configure を自分で書く
 }
 
 # イベントを読みモデルに反映する
-Rakka.subscribe_all { |event, metadata| Projections.apply(event, metadata) }
+Rabes.subscribe_all { |event, metadata| Projections.apply(event, metadata) }
 ```
 
-`config.rakka` に書いた `shard_count` / `passivate_after` / `max_actors_per_shard` / `throughput` / `mailbox_capacity` / `snapshot_every` / `rebalance` が Rakka 本体に渡ります。意味は [はじめに](getting-started.html#設定する) の表のとおりです。
+`config.rabes` に書いた `shard_count` / `passivate_after` / `max_actors_per_shard` / `throughput` / `mailbox_capacity` / `snapshot_every` / `rebalance` が Rabes 本体に渡ります。意味は [はじめに](getting-started.html#設定する) の表のとおりです。
 
-## rakka-rails が自動で行うこと
+## rabes-rails が自動で行うこと
 
 | 項目 | 内容 |
 |---|---|
@@ -65,6 +65,6 @@ Rakka.subscribe_all { |event, metadata| Projections.apply(event, metadata) }
 
 - **集約は `app/aggregates/` に置く**: コマンドとイベントはクラスの中で `Data.define` する
 - **読みモデルの反映を待つときはクエリキャッシュに注意する**: リクエストやテストの中では、同じ SQL の結果がキャッシュされ、いつまでも変わらないように見えます。`ActiveRecord::Base.uncached { ... }` の中で確かめてください
-- **テストではトランザクションで巻き戻らない**: イベントは Rakka が自分のコネクションで書くので、Rails のトランザクショナルテストでは消えません。サンプルアプリの `test/test_helper.rb` のように、テストごとにテーブルを空にします
+- **テストではトランザクションで巻き戻らない**: イベントは Rabes が自分のコネクションで書くので、Rails のトランザクショナルテストでは消えません。サンプルアプリの `test/test_helper.rb` のように、テストごとにテーブルを空にします
 
 実際に動く例は [サンプルアプリ](sample-app.html) を参照してください。

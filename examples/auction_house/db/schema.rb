@@ -42,17 +42,17 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_17_090000) do
     t.index ["bidder"], name: "index_bids_on_bidder"
   end
 
-  create_table "rakka_events", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+  create_table "rabes_events", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
     t.string "stream_id", null: false
     t.integer "position", null: false
     t.string "event_type", null: false
     t.jsonb "data", default: {}, null: false
     t.timestamptz "created_at", default: -> { "now()" }, null: false
-    t.index ["stream_id", "position"], name: "index_rakka_events_on_stream_id_and_position", unique: true
-    t.index ["stream_id"], name: "index_rakka_events_on_stream_id"
+    t.index ["stream_id", "position"], name: "index_rabes_events_on_stream_id_and_position", unique: true
+    t.index ["stream_id"], name: "index_rabes_events_on_stream_id"
   end
 
-  create_table "rakka_snapshots", primary_key: "stream_id", id: :string, force: :cascade do |t|
+  create_table "rabes_snapshots", primary_key: "stream_id", id: :string, force: :cascade do |t|
     t.integer "schema", null: false
     t.integer "version", null: false
     t.binary "state", null: false

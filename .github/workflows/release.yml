@@ -1,7 +1,7 @@
-# Publishes rakka and rakka-rails to RubyGems.org when a tag like v0.1.0 is pushed.
+# Publishes rabes and rabes-rails to RubyGems.org when a tag like v0.1.0 is pushed.
 # Uses trusted publishing (OIDC): no API key is stored in this repository.
 # Each gem needs a trusted publisher on rubygems.org with
-#   repository: Ya-Suzuki/rakka, workflow: release.yml, environment: release
+#   repository: Ya-Suzuki/rabes, workflow: release.yml, environment: release
 name: Release
 
 on:
@@ -25,22 +25,22 @@ jobs:
       - name: Check that the tag matches both gem versions
         run: |
           tag="${GITHUB_REF_NAME#v}"
-          core=$(ruby -r ./rakka-core/lib/rakka/version -e 'print Rakka::VERSION')
-          rails=$(ruby -r ./rakka-rails/lib/rakka/rails/version -e 'print Rakka::Rails::VERSION')
-          echo "tag=$tag rakka=$core rakka-rails=$rails"
+          core=$(ruby -r ./rabes-core/lib/rabes/version -e 'print Rabes::VERSION')
+          rails=$(ruby -r ./rabes-rails/lib/rabes/rails/version -e 'print Rabes::Rails::VERSION')
+          echo "tag=$tag rabes=$core rabes-rails=$rails"
           test "$tag" = "$core" && test "$tag" = "$rails"
 
       - uses: rubygems/configure-rubygems-credentials@v1.0.0
 
-      # rakka-rails depends on rakka, so rakka goes first.
-      - name: Build and push rakka
-        working-directory: rakka-core
+      # rabes-rails depends on rabes, so rabes goes first.
+      - name: Build and push rabes
+        working-directory: rabes-core
         run: |
-          gem build rakka.gemspec
-          gem push rakka-*.gem
+          gem build rabes.gemspec
+          gem push rabes-*.gem
 
-      - name: Build and push rakka-rails
-        working-directory: rakka-rails
+      - name: Build and push rabes-rails
+        working-directory: rabes-rails
         run: |
-          gem build rakka-rails.gemspec
-          gem push rakka-rails-*.gem
+          gem build rabes-rails.gemspec
+          gem push rabes-rails-*.gem

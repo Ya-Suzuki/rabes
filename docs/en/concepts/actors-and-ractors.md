@@ -12,9 +12,9 @@ nav_order: 1
 
 ## Three layers
 
-Rakka keeps three things apart.
+Rabes keeps three things apart.
 
-| Layer | Meaning | In Rakka |
+| Layer | Meaning | In Rabes |
 |---|---|---|
 | Aggregate | A unit of the domain (account 123, auction 456) | A stream of events identified by `stream_id` |
 | Actor | A logical unit that owns state and handles one message at a time | An entry inside a shard Ractor (behavior + state + version) |
@@ -32,7 +32,7 @@ Erlang and Akka handle hundreds of thousands of actors precisely because they do
 |---|---|---|---|
 | Erlang | A lightweight BEAM process (own heap and stack) | a few KB | Scheduler threads (one per core) |
 | Akka | An object plus a mailbox (no stack) | a few hundred bytes | A dispatcher's thread pool |
-| Rakka | An entry inside a shard | about 1 KB | Shard Ractors (one per core) |
+| Rabes | An entry inside a shard | about 1 KB | Shard Ractors (one per core) |
 
 Ractors play the role of Erlang's schedulers or Akka's dispatcher. Fifty thousand actors on four shards used six Ractors in total (four shards, the main Ractor and the store).
 

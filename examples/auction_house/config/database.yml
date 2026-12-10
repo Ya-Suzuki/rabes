@@ -1,11 +1,11 @@
-# リポジトリ直下の compose.yaml の PostgreSQL（rakka / rakka）に合わせてある
+# リポジトリ直下の compose.yaml の PostgreSQL（rabes / rabes）に合わせてある
 default: &default
   adapter: postgresql
   encoding: unicode
   host: <%= ENV.fetch("DATABASE_HOST", "localhost") %>
   port: <%= ENV.fetch("DATABASE_PORT", 5432) %>
-  username: <%= ENV.fetch("DATABASE_USER", "rakka") %>
-  password: <%= ENV.fetch("DATABASE_PASSWORD", "rakka") %>
+  username: <%= ENV.fetch("DATABASE_USER", "rabes") %>
+  password: <%= ENV.fetch("DATABASE_PASSWORD", "rabes") %>
   max_connections: <%= ENV.fetch("RAILS_MAX_THREADS") { 5 } %>
 
 development:

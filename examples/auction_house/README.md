@@ -1,6 +1,6 @@
-# Auction House — Rakka + Rails のサンプル
+# Auction House — Rabes + Rails のサンプル
 
-ネットオークションを題材にした、Rakka（Ractor + アクター + イベントソーシング）の Rails サンプルです。
+ネットオークションを題材にした、Rabes（Ractor + アクター + イベントソーシング）の Rails サンプルです。
 
 オークションを選んだのは、イベントソーシングとアクターの両方が活きるからです。
 
@@ -55,7 +55,7 @@ bin/rails auction:bidding_war     # 20人 × 10回、同じ出品に同時に入
 
 ### 4. 読みモデル（`app/projections/`）
 
-一覧とランキングは、書き込みとは別のテーブル（`auction_listings` / `bids`）から表示しています。イベントを購読して更新します（`config/initializers/rakka.rb`）。
+一覧とランキングは、書き込みとは別のテーブル（`auction_listings` / `bids`）から表示しています。イベントを購読して更新します（`config/initializers/rabes.rb`）。
 
 `Projections.apply` は、ストリームごとに反映済みのversionを `stream_checkpoints` に持ち、読みモデルと同じトランザクションで更新します。そのため次の性質があります。
 
@@ -91,5 +91,5 @@ bin/rails test
 ## Rails で使うときの注意（このサンプルで分かったこと）
 
 - `handle` / `apply_event` はシャードRactorの中で動くので、ActiveRecord やグローバルな状態には触れない。使えるのは引数だけ
-- イベントの購読ハンドラは Rakka のスレッドで動く。rakka-rails が Rails の executor で包んで呼ぶ
+- イベントの購読ハンドラは Rabes のスレッドで動く。rabes-rails が Rails の executor で包んで呼ぶ
 - リクエストやテストの中で読みモデルの反映を待つときは、クエリキャッシュに注意する（同じSQLの結果がキャッシュされ、いつまでも変わらないように見える）。`Projections.caught_up?` は `uncached` で数えている

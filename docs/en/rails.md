@@ -13,36 +13,36 @@ nav_order: 4
 
 ```ruby
 # Gemfile
-gem "rakka"
-gem "rakka-rails"
+gem "rabes"
+gem "rabes-rails"
 ```
 
 ```bash
-bin/rails generate rakka:install          # migrations (events / snapshots) and config/initializers/rakka.rb
+bin/rails generate rabes:install          # migrations (events / snapshots) and config/initializers/rabes.rb
 bin/rails db:migrate
-bin/rails generate rakka:aggregate Order  # app/aggregates/order.rb
+bin/rails generate rabes:aggregate Order  # app/aggregates/order.rb
 ```
 
-The connection comes from `database.yml`. To add only the tables to an existing app, run `bin/rails rakka:create_schema` (it creates missing tables only); `bin/rails rakka:info` shows the current settings.
+The connection comes from `database.yml`. To add only the tables to an existing app, run `bin/rails rabes:create_schema` (it creates missing tables only); `bin/rails rabes:info` shows the current settings.
 
 ## Configuration
 
 ```ruby
-# config/initializers/rakka.rb
-Rails.application.config.rakka = {
+# config/initializers/rabes.rb
+Rails.application.config.rabes = {
   shard_count: 4,
   snapshot_every: 100,
   database_config_name: :primary, # which database.yml entry to use
-  auto_configure: true            # set to false to call Rakka.configure yourself
+  auto_configure: true            # set to false to call Rabes.configure yourself
 }
 
 # Project events into read models
-Rakka.subscribe_all { |event, metadata| Projections.apply(event, metadata) }
+Rabes.subscribe_all { |event, metadata| Projections.apply(event, metadata) }
 ```
 
-`shard_count`, `passivate_after`, `max_actors_per_shard`, `throughput`, `mailbox_capacity`, `snapshot_every` and `rebalance` in `config.rakka` are passed to Rakka. Their meaning is in the table in [Get started](getting-started.html#configure).
+`shard_count`, `passivate_after`, `max_actors_per_shard`, `throughput`, `mailbox_capacity`, `snapshot_every` and `rebalance` in `config.rabes` are passed to Rabes. Their meaning is in the table in [Get started](getting-started.html#configure).
 
-## What rakka-rails does for you
+## What rabes-rails does for you
 
 | What | How |
 |---|---|
@@ -65,6 +65,6 @@ Without the reload handling, shards keep actors of the old classes, commands of 
 
 - **Put aggregates in `app/aggregates/`**, and define their commands and events with `Data.define` inside the class
 - **Mind the query cache when waiting for read models**: inside requests and tests, the same SQL returns a cached result and appears never to change. Check inside `ActiveRecord::Base.uncached { ... }`
-- **Tests do not roll events back**: Rakka writes events on its own connections, so transactional tests do not remove them. Empty the tables per test, as the sample app's `test/test_helper.rb` does
+- **Tests do not roll events back**: Rabes writes events on its own connections, so transactional tests do not remove them. Empty the tables per test, as the sample app's `test/test_helper.rb` does
 
 For a working app, see the [sample app](sample-app.html).

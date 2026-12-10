@@ -19,20 +19,20 @@
   <!-- 背景: 屏風に花びらが散り、水面に落ちて波紋が広がる（_video/ の Remotion で作る）。
        もう1本は同じ動画を逆向きにしたもの。フッターの一言を押すと、逆向きの動画で最初まで巻き戻す -->
   <video class="byobu byobu--play" muted loop playsinline preload="auto" aria-hidden="true" tabindex="-1"
-         poster="{{ '/assets/video/rakka.jpg' | relative_url }}">
-    <source src="{{ '/assets/video/rakka.mp4' | relative_url }}" type="video/mp4">
+         poster="{{ '/assets/video/byobu.jpg' | relative_url }}">
+    <source src="{{ '/assets/video/byobu.mp4' | relative_url }}" type="video/mp4">
   </video>
   <video class="byobu byobu--rewind" muted playsinline preload="none" aria-hidden="true" tabindex="-1">
-    <source src="{{ '/assets/video/rakka-rewind.mp4' | relative_url }}" type="video/mp4">
+    <source src="{{ '/assets/video/byobu-rewind.mp4' | relative_url }}" type="video/mp4">
   </video>
 
   <header class="topbar">
-    <a class="brand" href="{{ page.url | relative_url }}"><span class="rakkan" aria-hidden="true">落花</span>Rakka</a>
+    <a class="brand" href="{{ page.url | relative_url }}"><span class="rakkan" aria-hidden="true">落花</span>Rabes</a>
     <nav class="topnav" aria-label="{{ t.nav_label }}">
       {%- for item in t.nav %}
       <a href="{{ item.href }}">{{ item.label }}</a>
       {%- endfor %}
-      <a href="https://github.com/Ya-Suzuki/rakka">GitHub</a>
+      <a href="https://github.com/Ya-Suzuki/rabes">GitHub</a>
       <a class="lang" href="{{ t.switch.href | relative_url }}" hreflang="{{ t.switch.lang }}" lang="{{ t.switch.lang }}">{{ t.switch.label }}</a>
     </nav>
   </header>
@@ -51,7 +51,7 @@
           <a class="btn btn--shu" href="getting-started.html">{{ t.cta_primary }}</a>
           <a class="btn btn--line" href="concepts/actors-and-ractors.html">{{ t.cta_secondary }}</a>
         </div>
-        <p class="install"><code>gem "rakka", github: "Ya-Suzuki/rakka", glob: "rakka-core/*.gemspec"</code></p>
+        <p class="install"><code>gem "rabes"</code></p>
       </div>
     </div>
   </section>
@@ -110,7 +110,7 @@
 
   <footer class="footer">
     <p class="footer__poem{% if t.name.vertical %} footer__poem--vertical{% endif %}" data-replay-label="{{ t.name.replay_label }}">{% for line in t.name.poem %}<span>{{ line }}</span>{% endfor %}</p>
-    <p>{{ t.footer }}<br>MIT License &middot; <a href="https://github.com/Ya-Suzuki/rakka">GitHub</a> &middot; <a href="{{ t.switch.href | relative_url }}" hreflang="{{ t.switch.lang }}" lang="{{ t.switch.lang }}">{{ t.switch.label }}</a></p>
+    <p>{{ t.footer }}<br>MIT License &middot; <a href="https://github.com/Ya-Suzuki/rabes">GitHub</a> &middot; <a href="{{ t.switch.href | relative_url }}" hreflang="{{ t.switch.lang }}" lang="{{ t.switch.lang }}">{{ t.switch.label }}</a></p>
   </footer>
   <script src="{{ '/assets/js/byobu.js' | relative_url }}"></script>
 </body>

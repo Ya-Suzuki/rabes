@@ -32,7 +32,7 @@ class ProjectionsTest < ActiveSupport::TestCase
     Projections.wait_until_caught_up
 
     # イベントの発行を経由せずに書く（発行前にプロセスが落ちた、の再現）
-    store = Rakka.event_store
+    store = Rabes.event_store
     store.append(auction.stream_id, Auction::BidPlaced["bob", 1000], expected_version: 1)
     store.append(auction.stream_id, Auction::BidPlaced["carol", 1100], expected_version: 2)
     Projections.wait_until_caught_up(timeout: 0.1) rescue nil

@@ -7,7 +7,7 @@ description: State falls away; events make it bloom again. An actor-based event 
 ---
 
 ```ruby
-class BankAccount < Rakka::PersistentActor
+class BankAccount < Rabes::PersistentActor
   Deposit        = Data.define(:amount)
   MoneyDeposited = Data.define(:amount)
 

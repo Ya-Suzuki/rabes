@@ -15,25 +15,25 @@ nav_order: 2
 |---|---|
 | Ruby | 4.0 or later (uses `Ractor::Port`) |
 | Database | PostgreSQL through the `pg` gem. Drivers that cannot run inside Ractors (`sqlite3`, `mysql2`) are not supported |
-| Rails (rakka-rails) | 7.0 or later. The sample app is tested on 8.1 |
+| Rails (rabes-rails) | 7.0 or later. The sample app is tested on 8.1 |
 
 Tests and demos can use the in-memory event store, so PostgreSQL is optional.
 
 ## Install
 
-Rakka is not on rubygems.org yet, so reference the repository.
+Rabes is not on rubygems.org yet, so reference the repository.
 
 ```ruby
 # Gemfile
-gem "rakka"
+gem "rabes"
 
 # For Rails
-gem "rakka-rails"
+gem "rabes-rails"
 ```
 
 ## Define an aggregate
 
-Subclass `Rakka::PersistentActor` and write three methods.
+Subclass `Rabes::PersistentActor` and write three methods.
 
 | Method | Role |
 |---|---|
@@ -42,7 +42,7 @@ Subclass `Rakka::PersistentActor` and write three methods.
 | `apply_event(event, state)` | Applies an event and returns the new state (a pure function) |
 
 ```ruby
-class BankAccount < Rakka::PersistentActor
+class BankAccount < Rabes::PersistentActor
   # Commands
   Deposit = Data.define(:amount)
   Withdraw = Data.define(:amount)
@@ -87,12 +87,12 @@ Define commands and events with `Data.define`: they are immutable values that ca
 ## Configure
 
 ```ruby
-Rakka.configure do |c|
+Rabes.configure do |c|
   # In memory (for tests)
-  c.event_store = Rakka::EventStore::Memory.new
+  c.event_store = Rabes::EventStore::Memory.new
 
-  # PostgreSQL (for production). Create the tables with Rakka::EventStore::Postgres.create_schema
-  # c.event_store = Rakka::EventStore::Postgres.new(host: "localhost", dbname: "myapp", user: "app", password: "...")
+  # PostgreSQL (for production). Create the tables with Rabes::EventStore::Postgres.create_schema
+  # c.event_store = Rabes::EventStore::Postgres.new(host: "localhost", dbname: "myapp", user: "app", password: "...")
 end
 ```
 
@@ -123,19 +123,19 @@ account.balance        # => 1000
 |---|---|
 | `send_command_sync` | `[:ok, event]` (`[:ok, [e1, e2]]` for several), `[:rejected, reason]` or `[:noop]` |
 | `send_command` | Does not wait for a reply (fire and forget) |
-| `handle` or `apply_event` raised | `Rakka::ActorCrashed` |
-| The mailbox is full | `Rakka::MailboxFull` |
-| The shard is not running | `Rakka::ShardUnavailable` |
+| `handle` or `apply_event` raised | `Rabes::ActorCrashed` |
+| The mailbox is full | `Rabes::MailboxFull` |
+| The shard is not running | `Rabes::ShardUnavailable` |
 
 ## Subscribe to events
 
 ```ruby
-Rakka.subscribe(BankAccount::MoneyDeposited) do |event, metadata|
+Rabes.subscribe(BankAccount::MoneyDeposited) do |event, metadata|
   # metadata: { stream_id: "BankAccount-account-123", actor_id: "account-123", version: 3 }
   puts "#{event.amount} deposited to #{metadata[:actor_id]}"
 end
 
-Rakka.subscribe_all { |event, metadata| ... } # every event
+Rabes.subscribe_all { |event, metadata| ... } # every event
 ```
 
 {: .warning }
