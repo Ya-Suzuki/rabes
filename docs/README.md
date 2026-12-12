@@ -51,6 +51,7 @@ remote_theme: false
 plugins:
   - jekyll-include-cache
   - jekyll-seo-tag
+  - jekyll-sitemap
   - jekyll-default-layout
   - jekyll-optional-front-matter
   - jekyll-relative-links
