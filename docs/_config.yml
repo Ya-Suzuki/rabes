@@ -23,14 +23,14 @@ plugins:
 
 color_scheme: rabes
 
-# 注記。色は _sass/custom/setup.scss の $shu / $sumi / $kitsune。見出し（メモ・Note など）は言語で変わるので custom.scss で付ける
+# 注記。色は _sass/custom/setup.scss の $ruby / $ink / $amber。見出し（メモ・Note など）は言語で変わるので custom.scss で付ける
 callouts:
   note:
-    color: sumi
+    color: ink
   important:
-    color: shu
+    color: ruby
   warning:
-    color: kitsune
+    color: amber
 
 search_enabled: true
 search:
