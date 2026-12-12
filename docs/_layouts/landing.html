@@ -7,111 +7,77 @@
   {% seo %}
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Shippori+Mincho+B1:wght@500;700;800&family=Zen+Kaku+Gothic+New:wght@400;500;700&display=swap">
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Yuji+Syuku&text=%E8%90%BD%E8%8A%B1&display=swap">
-  <link rel="icon" href="{{ '/assets/images/rakkan.svg' | relative_url }}" type="image/svg+xml">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@500;700;800;900&family=JetBrains+Mono:wght@400;600&family=Noto+Sans+JP:wght@400;700;900&display=swap">
+  <link rel="icon" href="{{ '/assets/images/mark.svg' | relative_url }}" type="image/svg+xml">
   <link rel="stylesheet" href="{{ '/assets/css/landing.css' | relative_url }}">
   {%- include lang_twin.html %}
   <link rel="alternate" hreflang="{{ page.lang }}" href="{{ page.url | absolute_url }}">
   <link rel="alternate" hreflang="{{ twin_lang }}" href="{{ twin_url | absolute_url }}">
 </head>
 <body>
-  <!-- 背景: 屏風に花びらが散り、水面に落ちて波紋が広がる（_video/ の Remotion で作る）。
-       もう1本は同じ動画を逆向きにしたもの。フッターの一言を押すと、逆向きの動画で最初まで巻き戻す -->
-  <video class="byobu byobu--play" muted loop playsinline preload="auto" aria-hidden="true" tabindex="-1"
-         poster="{{ '/assets/video/byobu.jpg' | relative_url }}">
-    <source src="{{ '/assets/video/byobu.mp4' | relative_url }}" type="video/mp4">
-  </video>
-  <video class="byobu byobu--rewind" muted playsinline preload="none" aria-hidden="true" tabindex="-1">
-    <source src="{{ '/assets/video/byobu-rewind.mp4' | relative_url }}" type="video/mp4">
-  </video>
-
   <header class="topbar">
-    <a class="brand" href="{{ page.url | relative_url }}"><span class="rakkan" aria-hidden="true">落花</span>Rabes</a>
-    <nav class="topnav" aria-label="{{ t.nav_label }}">
+    <a class="brand" href="{{ page.url | relative_url }}">Rabes</a>
+    <nav aria-label="{{ t.nav_label }}">
       {%- for item in t.nav %}
       <a href="{{ item.href }}">{{ item.label }}</a>
       {%- endfor %}
-      <a href="https://github.com/Ya-Suzuki/rabes">GitHub</a>
+      <a href="https://github.com/Ya-Suzuki/rabes">GitHub ↗</a>
       <a class="lang" href="{{ t.switch.href | relative_url }}" hreflang="{{ t.switch.lang }}" lang="{{ t.switch.lang }}">{{ t.switch.label }}</a>
     </nav>
   </header>
 
-  <section class="hero">
-    <div class="hero__inner">
-      <p class="hero__title" lang="ja" aria-label="落花（{{ t.reading }}）">
-        <ruby>落花<rt>{{ t.reading }}</rt></ruby>
-      </p>
+  <main class="hero">
+    <section class="intro">
+      <p class="eyebrow">{{ t.eyebrow }}</p>
+      <h1>Rabes<em>.</em></h1>
+      <p class="acro"><b>R</b>uby <b>A</b>ctor-<b>B</b>ased <b>E</b>vent <b>S</b>ourcing</p>
+      <div class="cta">
+        <a class="btn" href="getting-started.html">{{ t.cta_primary }}</a>
+        <code class="btn btn--line">gem install rabes</code>
+      </div>
+    </section>
 
-      <div class="hero__body">
-        <p class="eyebrow">{{ t.eyebrow }}</p>
-        <h1>{% for line in t.headline %}{{ line }}<br>{% endfor %}<em>{{ t.headline_em }}</em></h1>
-        <p class="lead">{{ t.lead }}</p>
-        <div class="cta">
-          <a class="btn btn--shu" href="getting-started.html">{{ t.cta_primary }}</a>
-          <a class="btn btn--line" href="concepts/actors-and-ractors.html">{{ t.cta_secondary }}</a>
+    <!-- 右: 実際に動くアクターとイベントログ（assets/js/demo.js）。
+         作成イベントでアクターが増え、選んだ集約をイベントから巻き戻せる -->
+    <section class="demo" aria-label="{{ t.demo_label }}" data-i18n='{{ t.demo | jsonify }}'>
+      <div class="ractors" id="ractors"></div>
+      <div class="log"><div class="rows" id="rows"></div></div>
+      <div class="tt">
+        <div class="tt-head"><b id="ttId"></b><button class="mode" id="ttMode" type="button"></button></div>
+        <div class="tt-body">
+          <div>
+            <div class="tt-label" id="ttWhen"></div>
+            <div class="tt-price"><span id="ttPrice">¥0</span><span class="delta" id="ttDelta"></span></div>
+            <div class="tt-meta" id="ttMeta"></div>
+          </div>
+          <div class="tt-fold" id="ttFold"></div>
         </div>
-        <p class="install"><code>gem "rabes"</code></p>
-      </div>
-    </div>
-  </section>
-
-  <main>
-    <section class="tenets" aria-labelledby="tenets-title">
-      <h2 id="tenets-title" class="section-title"><span>{{ t.tenets_title }}</span></h2>
-      <ol class="tenet-list">
-        {%- for tenet in t.tenets %}
-        <li>
-          {%- if tenet.title %}
-          <span class="kanji" lang="ja" aria-hidden="true">{{ tenet.kanji }}</span>
-          <h3>{{ tenet.title }}</h3>
-          {%- else %}
-          <h3 class="kanji" lang="ja">{{ tenet.kanji }}</h3>
-          {%- endif %}
-          <p>{{ tenet.body }}</p>
-        </li>
-        {%- endfor %}
-      </ol>
-    </section>
-
-    <section class="code" aria-labelledby="code-title">
-      <div class="code__text">
-        <h2 id="code-title" class="section-title section-title--left"><span>{{ t.code_title }}</span></h2>
-        <ul>
-          {%- for point in t.code_points %}
-          <li>{{ point }}</li>
-          {%- endfor %}
-        </ul>
-      </div>
-      <div class="code__card">
-        <div class="code__bar" aria-hidden="true"><i></i><i></i><i></i><span>bank_account.rb</span></div>
-        {{ content }}
-      </div>
-    </section>
-
-    <section class="numbers" aria-label="{{ t.numbers_label }}">
-      {%- for n in t.numbers %}
-      <div>
-        <p class="num"><b>{{ n.from }}</b><small>{{ n.from_unit }}</small> <span class="arrow">→</span> <b>{{ n.to }}</b><small>{{ n.to_unit }}</small></p>
-        <p>{{ n.text }}</p>
-      </div>
-      {%- endfor %}
-    </section>
-
-    <section class="paths" aria-labelledby="paths-title">
-      <h2 id="paths-title" class="section-title"><span>{{ t.paths_title }}</span></h2>
-      <div class="path-list">
-        {%- for path in t.paths %}
-        <a href="{{ path.href }}"><b>{{ path.title }}</b><span>{{ path.text }}</span></a>
-        {%- endfor %}
+        <div class="tt-ev" id="ttEv"></div>
+        <div class="track" id="track"><div class="rail"></div><div class="done" id="ttDone"></div></div>
       </div>
     </section>
   </main>
 
+  <section class="code">
+    <div class="code__card">
+      <div class="code__bar">bank_account.rb</div>
+      {{ content }}
+    </div>
+  </section>
+
+  <section class="docs" aria-labelledby="docs-title">
+    <h2 id="docs-title">{{ t.docs_title }}</h2>
+    <div class="docs__list">
+      {%- for d in t.docs %}
+      <a href="{{ d.href }}"><b>{{ d.title }}</b><span>{{ d.text }}</span></a>
+      {%- endfor %}
+    </div>
+  </section>
+
   <footer class="footer">
-    <p class="footer__poem{% if t.name.vertical %} footer__poem--vertical{% endif %}" data-replay-label="{{ t.name.replay_label }}">{% for line in t.name.poem %}<span>{{ line }}</span>{% endfor %}</p>
-    <p>{{ t.footer }}<br>MIT License &middot; <a href="https://github.com/Ya-Suzuki/rabes">GitHub</a> &middot; <a href="{{ t.switch.href | relative_url }}" hreflang="{{ t.switch.lang }}" lang="{{ t.switch.lang }}">{{ t.switch.label }}</a></p>
+    <span><b>R</b>uby <b>A</b>ctor-<b>B</b>ased <b>E</b>vent <b>S</b>ourcing</span>
+    <span>MIT · <a href="https://github.com/Ya-Suzuki/rabes">GitHub</a> · <a href="{{ t.switch.href | relative_url }}" hreflang="{{ t.switch.lang }}" lang="{{ t.switch.lang }}">{{ t.switch.label }}</a></span>
   </footer>
-  <script src="{{ '/assets/js/byobu.js' | relative_url }}"></script>
+  <script src="{{ '/assets/js/demo.js' | relative_url }}"></script>
 </body>
 </html>

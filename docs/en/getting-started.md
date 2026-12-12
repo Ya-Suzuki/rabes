@@ -21,8 +21,6 @@ Tests and demos can use the in-memory event store, so PostgreSQL is optional.
 
 ## Install
 
-Rabes is not on rubygems.org yet, so reference the repository.
-
 ```ruby
 # Gemfile
 gem "rabes"

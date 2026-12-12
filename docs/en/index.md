@@ -3,7 +3,7 @@ title: Home
 nav_order: 1
 permalink: /en/
 layout: landing
-description: State falls away; events make it bloom again. An actor-based event sourcing library for Ruby 4.0 Ractors.
+description: An actor-based event sourcing library for Ruby 4.0 Ractors.
 ---
 
 ```ruby

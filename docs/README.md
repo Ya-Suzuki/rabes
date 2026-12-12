@@ -28,23 +28,31 @@ GitHub Pages で公開するドキュメントのソース（Jekyll + [Just the 
 
 ## デザイン
 
-「落花（らっか）」と Ruby の朱がテーマ。和紙の地、墨の文字、朱の差し色で、トップページの背景では、等伯の屏風に古い絵の桜の花びらが散る。
+紙の地に黒い文字、差し色は Ruby の赤だけ。角は丸めず、影も付けない。説明の文章はなるべく置かず、レイアウトと動きで見せる。
 
 | ファイル | 内容 |
 |---|---|
-| `_layouts/landing.html` / `assets/css/landing.css` | トップページ（サイドバーなしの専用レイアウト）。文言は `_data/landing.yml`、`index.md`（英語は `en/index.md`）の本文はコード例の欄に入る |
-| `_sass/custom/setup.scss` | 色の名前（和紙・墨・朱など）と注記の色 |
+| `_layouts/landing.html` / `assets/css/landing.css` | トップページ（サイドバーなしの専用レイアウト）。左に名前、右に動くデモ。文言は `_data/landing.yml`、`index.md`（英語は `en/index.md`）の本文はコード例の欄に入る |
+| `assets/js/demo.js` | トップページのデモ。コア数ぶんの Ractor の箱にアクター（点）を置き、イベントログを追記していく。アクターが増えるのは作成イベント（`ItemListed` / `AccountOpened`）のときだけで、置き場所はストリームIDのハッシュで決まる。点かログの行を押すと、その集約のイベントを時間軸に並べ、好きな時点の状態に戻せる。状態は常にイベントを先頭から当てはめて作る（`APPLY`）。画面の文言は `landing.yml` の `demo` から `data-i18n` で渡す |
+| `_sass/custom/setup.scss` | 色の名前と注記の色 |
 | `_sass/color_schemes/rabes.scss` | テーマの変数への割り当て（`_config.yml` の `color_scheme: rabes`） |
-| `_sass/custom/custom.scss` | ドキュメントページの見た目（明朝の見出し、墨のコードブロック、注記など） |
-| `_includes/title.html` | サイドバーの題字（落款 + Rabes） |
-| `_video/` → `assets/video/` | トップページの背景動画（Remotion）。屏風に花びらが散り、水面に落ちて波紋が広がる。フッターの一言（散っても／また咲く）を押すと、逆向きの動画で最初まで巻き戻してから流れ直す（`assets/js/byobu.js`）。書き出しは `cd _video && npm install && npm run render`（`_video/README.md`） |
+| `_sass/custom/custom.scss` | ドキュメントページの見た目（見出し、黒のコードブロック、注記、表など） |
+| `_includes/title.html` | サイドバーの題字（赤い四角は `custom.scss` の `.site-title::before`） |
 
 - `.scss` には ASCII 以外の文字を書かない。Sass はビルド環境の既定の文字コードで読むので、UTF-8 でない環境では日本語のコメントでビルドが止まる。注記の見出し（`_config.yml` の `callouts`）も CSS のエスケープで書いている
-- 花びらの動きは、生まれた時刻と乱数から決まる値（イベント）と経過時間だけで決まる純粋な関数（`place`）。積もる位置も散った順番だけで決まるので、巻き戻して再生すると同じ場所に積もり直す。押せることは見せない（遊びとして、気づいた人だけのもの）。動きを減らす設定のときはキャンバスを使わず、ヒーローの静止した花びらになる
 - トップページの色を変えるときは、`landing.css` の `:root` と `setup.scss` の両方を揃える
+- 設定で変わる値（`snapshot_every` の既定値など）はトップページに書かない
 
-手元で確かめるときは、Ruby 3.3 で `github-pages` gem を使う（GitHub Pages と同じ Jekyll 3.10）。テーマは `remote_theme` で取りに行くので、取れない環境では `just-the-docs` gem を入れて `theme: just-the-docs` / `remote_theme: false` の設定を重ねてビルドする。
+手元で確かめるときは、Ruby 3.3 で `github-pages` gem を使う（GitHub Pages と同じ Jekyll 3.10）。テーマは `remote_theme` で取りに行くので、取れない環境では `just-the-docs` gem を入れ、次の設定を重ねてビルドする（GitHub Pages が自動で足すプラグインも書く。無いとレイアウトが当たらない）。
 
-## 背景の絵
-
-背景動画の屏風は、長谷川等伯「松林図屏風」左隻（東京国立博物館、国宝）。元の画像は Wikimedia Commons の [Hasegawa Tohaku - Pine Trees (Shōrin-zu byōbu) - left hand screen.jpg](https://commons.wikimedia.org/wiki/File:Hasegawa_Tohaku_-_Pine_Trees_(Sh%C5%8Drin-zu_by%C5%8Dbu)_-_left_hand_screen.jpg)（パブリックドメイン）。
+```yaml
+theme: just-the-docs
+remote_theme: false
+plugins:
+  - jekyll-include-cache
+  - jekyll-seo-tag
+  - jekyll-default-layout
+  - jekyll-optional-front-matter
+  - jekyll-relative-links
+  - jekyll-titles-from-headings
+```

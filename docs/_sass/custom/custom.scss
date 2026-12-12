@@ -1,121 +1,116 @@
 // Rabes styling. Colors: custom/setup.scss, theme variables: color_schemes/rabes.scss
-
-$mincho: "Shippori Mincho B1", "Hiragino Mincho ProN", "Yu Mincho", serif;
+// Flat and square: black type on paper, ruby only for links and the current place.
 
 ::selection {
-  background: $sakura;
-  color: $sumi;
+  background: $ruby;
+  color: #fff;
 }
 
 body {
   font-feature-settings: "palt";
-  letter-spacing: 0.02em;
 }
 
-// --- Headings: mincho, with a short vermilion stroke under h1 ---
+// --- Headings ---
 .main-content {
-  h1, h2, h3 {
-    font-family: $mincho;
-    font-weight: 700;
-    letter-spacing: 0.04em;
+  h1, h2, h3, h4 {
+    color: $ink;
+    font-weight: 800;
+    letter-spacing: -0.01em;
   }
 
   h1 {
-    font-size: 2.1rem !important;
-    padding-bottom: 0.6rem;
-    margin-bottom: 1.4rem;
-    position: relative;
-
-    &::after {
-      content: "";
-      position: absolute;
-      left: 0;
-      bottom: 0;
-      width: 2.6rem;
-      height: 4px;
-      border-radius: 4px 1px 6px 1px;
-      background: linear-gradient(90deg, $shu, $shu-bright 70%, rgba($shu-bright, 0));
-    }
+    font-size: 2.4rem !important;
+    font-weight: 900;
+    letter-spacing: -0.03em;
+    line-height: 1.15;
+    margin-bottom: 1.6rem;
   }
 
   h2 {
-    font-size: 1.45rem !important;
-    margin-top: 2.6rem;
-    padding-top: 1.2rem;
-    border-top: 1px solid $washi-line;
+    font-size: 1.5rem !important;
+    margin-top: 3rem;
+    padding-top: 1.1rem;
+    border-top: 1.5px solid $ink;
   }
 
   h3 {
-    font-size: 1.15rem !important;
+    font-size: 1.12rem !important;
   }
 
   a:not(.btn) {
-    text-decoration-color: rgba($shu, 0.35);
-    text-underline-offset: 0.2em;
+    color: $ink;
+    text-decoration: underline;
+    text-decoration-color: $ruby;
+    text-decoration-thickness: 1.5px;
+    text-underline-offset: 0.22em;
 
     &:hover {
-      text-decoration-color: $shu;
+      color: $ruby;
     }
   }
 
   strong {
-    color: $sumi;
+    color: $ink;
   }
 
   hr {
     background: none;
-    border-top: 1px solid $washi-line;
+    border-top: 1px solid $rule;
   }
 }
 
-// --- Sidebar: title with the seal (rakkan) ---
+// --- Sidebar ---
+.side-bar {
+  border-right: 1px solid $rule;
+}
+
+.site-header {
+  border-bottom: 1px solid $rule;
+}
+
 .site-title {
-  font-family: $mincho;
-  font-weight: 700;
-  font-size: 1.45rem !important;
-  letter-spacing: 0.06em;
-  display: flex;
-  align-items: center;
-  gap: 0.65rem;
+  font-weight: 900;
+  font-size: 1.25rem !important;
+  letter-spacing: -0.02em;
+  color: $ink !important;
+
+  &::before {
+    content: "";
+    display: inline-block;
+    width: 0.62rem;
+    height: 0.62rem;
+    background: $ruby;
+    margin-right: 0.6rem;
+  }
 }
 
 .nav-list .nav-list-item .nav-list-link {
-  color: $sumi-soft;
+  color: $ink-soft;
 
   &.active {
-    color: $shu;
-    font-weight: 700;
+    color: $ink;
+    font-weight: 800;
     background-image: none;
-    box-shadow: inset 3px 0 0 $shu;
+    box-shadow: inset 3px 0 0 $ruby;
   }
 
   &:hover {
     background-image: none;
-    background-color: rgba($shu, 0.06);
+    background-color: $paper-deep;
   }
 }
 
-.site-footer {
-  color: $nezumi;
+.nav-list .nav-list-item .nav-list-expander {
+  color: $mute;
 }
 
-// Seal (rakkan), used by title.html
-.rakkan {
-  display: inline-grid;
-  place-items: center;
-  width: 2.1rem;
-  height: 2.1rem;
-  flex: none;
-  border-radius: 5px 7px 4px 6px;
-  background: $shu;
-  box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.18), 0 1px 0 rgba($sumi, 0.15);
-  color: #fff6ef;
-  font-family: "Yuji Syuku", $mincho;
-  font-size: 0.82rem;
-  line-height: 1;
-  writing-mode: vertical-rl;
-  letter-spacing: 0.05em;
-  transform: rotate(-4deg);
+.main-header {
+  border-bottom: 1px solid $rule;
+  align-items: center;
+}
+
+.site-footer {
+  color: $mute;
 }
 
 // --- Search ---
@@ -124,115 +119,135 @@ body {
 }
 
 .search-result-highlight {
-  color: $shu;
+  color: $ruby;
   font-weight: 700;
 }
 
 // --- Tables ---
 .table-wrapper {
   box-shadow: none;
-  border: 1px solid $washi-line;
-  border-radius: 6px;
+  border: 0;
+  border-top: 1.5px solid $ink;
+  border-radius: 0;
 }
 
 th {
-  background-color: $washi-deep;
-  color: $sumi;
-  font-weight: 700;
+  background-color: transparent;
+  color: $ink;
+  font-weight: 800;
 }
 
 th, td {
-  border-color: $washi-line !important;
+  border-color: $rule !important;
+  border-left: 0 !important;
+}
+
+td {
+  background-color: transparent !important;
 }
 
 // --- Buttons ---
 .btn {
-  border-radius: 999px;
-  box-shadow: none;
-  font-weight: 700;
-  padding: 0.45rem 1.3rem;
-  border: 1px solid $washi-line;
+  border-radius: 0;
+  box-shadow: inset 0 0 0 1.5px $ink;
+  font-weight: 800;
+  padding: 0.5rem 1.3rem;
+  background: transparent;
+  color: $ink;
 }
 
 .btn-primary {
-  background: $shu;
-  border-color: $shu;
-  color: #fff8f2;
-  box-shadow: 0 6px 16px -8px rgba($shu, 0.7);
+  background: $ink;
+  color: $paper;
+  box-shadow: none;
 
   &:hover, &.zeroclipboard-is-hover {
-    background: $shu-bright;
+    background: $ruby;
     color: #fff;
   }
 }
 
-// --- Code: sumi-ink blocks on paper ---
+// --- Code: black blocks on paper ---
 .main-content :not(pre) > code {
-  background: #efe5d6;
+  background: $paper-deep;
   border: 0;
-  color: $sumi;
+  color: $ink;
   padding: 0.1em 0.35em;
-  border-radius: 4px;
+  border-radius: 0;
   font-size: 0.86em;
 }
 
 div.highlighter-rouge, figure.highlight {
-  border-radius: 10px;
+  border-radius: 0;
   border: 0;
-  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 12px 28px -18px rgba($sumi, 0.6);
+  box-shadow: none;
 }
 
 .highlight, pre.highlight {
-  background: $code-background-color !important;
-  color: #efe6d8;
+  background: $ink !important;
+  color: #eceae4;
 
   code {
     font-size: 0.84rem;
-    line-height: 1.7;
+    line-height: 1.75;
   }
 
-  .c, .c1, .cm, .cs, .ch, .cd { color: #8f8377; font-style: italic; }   // comments
-  .k, .kd, .kn, .kp, .kr, .kv, .ow { color: #f08a7e; }                    // keywords
-  .kc { color: #f2c57c; }
-  .nc, .no, .nn { color: #f2c57c; }                                       // classes, constants
-  .nf, .fm { color: #f6e6c8; }                                            // method names
-  .ss, .s, .s1, .s2, .sb, .sh, .sx, .sr, .se, .si { color: #bcd48e; }     // strings
-  .ss { color: #e8b39e; }
-  .mi, .mf, .m, .mh, .il { color: #f2c57c; }
-  .o, .p { color: #cdbfac; }
-  .nv, .vi, .vc, .vg, .n, .nb, .bp, .na { color: #efe6d8; }
-  .err { color: #efe6d8; background: none; }
+  .c, .c1, .cm, .cs, .ch, .cd { color: #7c7a74; font-style: italic; }   // comments
+  .k, .kd, .kn, .kp, .kr, .kv, .ow { color: #ff5c67; }                    // keywords
+  .kc, .nc, .no, .nn { color: #fff; font-weight: 600; }                   // constants, classes
+  .nf, .fm { color: #fff; }                                               // method names
+  .ss, .s, .s1, .s2, .sb, .sh, .sx, .sr, .se, .si { color: #c9c6bd; }     // strings, symbols
+  .mi, .mf, .m, .mh, .il { color: #ffb3b8; }                              // numbers
+  .o, .p { color: #a9a69e; }
+  .nv, .vi, .vc, .vg, .n, .nb, .bp, .na { color: #eceae4; }
+  .err { color: #eceae4; background: none; }
 }
 
 .code-copy-button {
-  color: #cdbfac;
+  color: #a9a69e;
 }
 
-// --- Callouts ---
+// --- Callouts: a rule on the left, no rounded boxes ---
 p.note, p.important, p.warning,
 blockquote.note, blockquote.important, blockquote.warning {
   box-shadow: none;
-  border-radius: 2px 10px 10px 2px;
+  border-radius: 0;
   padding: 0.9rem 1.1rem;
+  border-left: 3px solid currentColor;
 
   &::before {
+    display: block;
+    font-family: $mono-font-family;
+    font-weight: 600;
+    font-size: 0.72em;
     letter-spacing: 0.1em;
-    font-size: 0.78em;
+    padding-bottom: 0.2rem;
   }
 }
 
-p.note, blockquote.note { background: $sumi-000; }
-p.important, blockquote.important { background: $shu-000; }
-p.warning, blockquote.warning { background: $kitsune-000; }
+p.note, blockquote.note { background: $ink-000; border-left-color: $ink; }
+p.important, blockquote.important { background: $ruby-000; border-left-color: $ruby; }
+p.warning, blockquote.warning { background: $amber-000; border-left-color: $amber-300; }
+
+// Callout titles differ per language (Japanese written as CSS escapes: SCSS stays ASCII)
+p.note::before, blockquote.note::before { content: "\30E1\30E2"; color: $ink-300; }
+p.important::before, blockquote.important::before { content: "\5927\4E8B\306A\3053\3068"; color: $ruby-300; }
+p.warning::before, blockquote.warning::before { content: "\6CE8\610F"; color: $amber-300; }
+
+html[lang="en"] {
+  p.note::before, blockquote.note::before { content: "NOTE"; }
+  p.important::before, blockquote.important::before { content: "IMPORTANT"; }
+  p.warning::before, blockquote.warning::before { content: "WARNING"; }
+}
 
 // --- Breadcrumbs, lists ---
 .breadcrumb-nav-list-item {
-  color: $nezumi;
+  color: $mute;
 }
 
 .main-content ol li::before,
 .main-content ul li::before {
-  color: $nezumi;
+  color: $mute;
 }
 
 // --- Footer ---
@@ -248,58 +263,23 @@ html[lang="en"] .site-nav li.nav-list-item[lang="ja"] {
   display: none;
 }
 
-// Callout titles differ per language (Japanese written as CSS escapes: SCSS stays ASCII)
-p.note, p.important, p.warning,
-blockquote.note, blockquote.important, blockquote.warning {
-  &::before {
-    display: block;
-    font-weight: 700;
-    font-size: 0.78em;
-    letter-spacing: 0.1em;
-    padding-bottom: 0.15rem;
-  }
-}
-
-p.note::before, blockquote.note::before { content: "\30E1\30E2"; color: $sumi-300; }
-p.important::before, blockquote.important::before { content: "\5927\4E8B\306A\3053\3068"; color: $shu-300; }
-p.warning::before, blockquote.warning::before { content: "\6CE8\610F"; color: $kitsune-300; }
-
-html[lang="en"] {
-  p.note::before, blockquote.note::before { content: "Note"; }
-  p.important::before, blockquote.important::before { content: "Important"; }
-  p.warning::before, blockquote.warning::before { content: "Warning"; }
-}
-
 // Language switch in the header
 .lang-switch {
   display: inline-flex;
   align-items: center;
-  gap: 0.35rem;
   margin-right: 1rem;
-  padding: 0.2rem 0.75rem;
-  border: 1px solid $washi-line;
-  border-radius: 999px;
-  color: $sumi-soft !important;
-  font-size: 0.8rem;
+  padding: 0.15rem 0.6rem;
+  box-shadow: inset 0 0 0 1px $ink;
+  color: $ink !important;
+  font-family: $mono-font-family;
+  font-size: 0.72rem;
   text-decoration: none;
   white-space: nowrap;
 
-  &::before {
-    content: "";
-    width: 0.5rem;
-    height: 0.5rem;
-    border-radius: 50%;
-    background: $shu;
-  }
-
   &:hover {
-    border-color: $shu;
-    color: $shu !important;
+    background: $ink;
+    color: $paper !important;
   }
-}
-
-.main-header {
-  align-items: center;
 }
 
 // Japanese: wrap at phrase boundaries where supported (no effect elsewhere)

@@ -8,3 +8,7 @@
 
 # Built gems
 *.gem
+
+# Jekyll
+.sass-cache/
+_site/

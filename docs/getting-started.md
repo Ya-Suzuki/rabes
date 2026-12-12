@@ -21,8 +21,6 @@ nav_order: 2
 
 ## インストール
 
-まだ rubygems.org には公開していないので、リポジトリから参照します。
-
 ```ruby
 # Gemfile
 gem "rabes"

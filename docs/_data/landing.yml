@@ -1,98 +1,55 @@
 # トップページ（_layouts/landing.html）の文言。キーは page.lang
+# 説明の文章は置かない。動き（右のデモ）とレイアウトで見せる
 ja:
-  reading: らっか
+  nav_label: サイト
   nav:
     - { label: はじめに, href: getting-started.html }
     - { label: 仕組み, href: concepts/ }
     - { label: よくある疑問, href: faq.html }
   switch: { label: English, href: /en/, lang: en }
-  eyebrow: Ruby 4.0
-  headline: [Ractor で動く]
-  headline_em: イベントソーシング
-  lead: 数万のアクターを少数の Ractor に載せて動かす Ruby のライブラリです。<br>状態はいつでもイベントから作り直せます。
+  eyebrow: EVENT SOURCING FOR RUBY 4.0
   cta_primary: はじめる
-  cta_secondary: 仕組みを読む
-  tenets_title: 四つの性質
-  tenets:
-    - kanji: 軽
-      body: アクターは Ractor ではなくその中の小さな記録です。
-    - kanji: 散
-      body: 例外が出てもその集約の状態を捨てるだけ。何も失いません。
-    - kanji: 巡
-      body: 負荷の偏りを実測して空いた Ractor へ運びます。設定はいりません。
-    - kanji: 残
-      body: イベントは書き換えません。複数のプロセスから書いても整合します。
-  code_title: Ruby らしく書く
-  code_points:
-    - どちらも純粋関数なので DB なしでテストできる
-    - 同じ集約へのコマンドは一列に並ぶのでロックはいらない
-  numbers_label: 計測結果
-  numbers:
-    - { from: "50,000", from_unit: アクター, to: "6", to_unit: Ractor, text: "数万の集約をコア数ほどの Ractor で" }
-    - { from: "4.8", from_unit: 秒, to: "1.6", to_unit: 秒, text: "偏った負荷を自動で均す" }
-    - { from: "28", from_unit: ms, to: "0.3", to_unit: ms, text: "1万イベントの集約をスナップショットから復元" }
-  paths_title: どこから読むか
-  paths:
-    - { title: はじめに, text: "最初の集約を書くまで", href: getting-started.html }
-    - { title: 仕組み, text: "メールボックス・リバランス・永続化", href: concepts/ }
-    - { title: Rails で使う, text: "ジェネレータと本番の構成", href: rails.html }
-    - { title: サンプルアプリ, text: "同時入札とタイムトラベル", href: sample-app.html }
-    - { title: よくある疑問, text: "Ractor を使う意味と Akka との違い", href: faq.html }
-    - { title: 開発, text: "テストとデモ", href: development.html }
-  name:
-    poem: [散っても, また咲く]
-    vertical: true
-    replay_label: 花びらを巻き戻して、もう一度散らす
-  footer: Rabes = <b>R</b>uby <b>A</b>ctor-<b>B</b>ased <b>E</b>vent <b>S</b>ourcing
-  nav_label: サイト
+  demo_label: 動いているアクターとイベントログ
+  demo:
+    live: LIVE
+    latest: 最新へ →
+    no_bids: 入札なし
+    account: 口座
+    open: 受付中
+    sold: 落札
+    unsold: 不成立
+  docs_title: ドキュメント
+  docs:
+    - { title: はじめに, text: 最初の集約を書くまで, href: getting-started.html }
+    - { title: 仕組み, text: メールボックス・リバランス・永続化・障害, href: concepts/ }
+    - { title: Rails で使う, text: ジェネレータと本番の構成, href: rails.html }
+    - { title: サンプルアプリ, text: オークション, href: sample-app.html }
+    - { title: よくある疑問, text: Ractor を使う意味、Akka との違い, href: faq.html }
+    - { title: 開発, text: テストとデモ, href: development.html }
 
 en:
-  reading: rakka
+  nav_label: Site
   nav:
     - { label: Get started, href: getting-started.html }
     - { label: How it works, href: concepts/ }
     - { label: FAQ, href: faq.html }
   switch: { label: 日本語, href: /, lang: ja }
-  eyebrow: Ruby 4.0 &middot; Ractor &middot; Event Sourcing
-  headline: [State falls away., Events make it]
-  headline_em: bloom again.
-  lead: Rabes is an event sourcing library that runs tens of thousands of actors on Ruby's Ractors.
+  eyebrow: EVENT SOURCING FOR RUBY 4.0
   cta_primary: Get started
-  cta_secondary: How it works
-  tenets_title: Four traits
-  tenets:
-    - kanji: 軽
-      title: Petals are light
-      body: An actor is not a Ractor but a small record inside one.
-    - kanji: 散
-      title: Falling is fine
-      body: When <code>handle</code> raises, only that petal falls. Nothing is lost.
-    - kanji: 巡
-      title: The wind evens things out
-      body: Waiting aggregates are carried to idle Ractors, judged from measurements. Nothing to tune.
-    - kanji: 残
-      title: The trunk remains
-      body: Events are never rewritten. Writes from many processes stay consistent.
-  code_title: Written the Ruby way
-  code_points:
-    - Both are pure functions, so you can test them without a database
-    - Commands for one aggregate run one at a time, so there is nothing to lock
-  numbers_label: Measurements
-  numbers:
-    - { from: "50,000", from_unit: actors, to: "6", to_unit: Ractors, text: "Tens of thousands of aggregates on about as many Ractors as cores" }
-    - { from: "4.8", from_unit: s, to: "1.6", to_unit: s, text: "Load skewed onto one Ractor, evened out automatically" }
-    - { from: "28", from_unit: ms, to: "0.3", to_unit: ms, text: "Recovering a 10,000-event aggregate from a snapshot" }
-  paths_title: Where to start
-  paths:
-    - { title: Get started, text: "From installation to your first aggregate", href: getting-started.html }
-    - { title: How it works, text: "Mailboxes, rebalancing, persistence and failure handling", href: concepts/ }
-    - { title: Using with Rails, text: "Generators, configuration and production setup", href: rails.html }
-    - { title: Sample app, text: "Concurrent bidding and time travel in an auction app", href: sample-app.html }
-    - { title: FAQ, text: "Why Ractors at all, and how this compares to Akka and Erlang", href: faq.html }
-    - { title: Development, text: "Tests and demo scripts", href: development.html }
-  name:
-    poem: [Petals fall., The tree remains.]
-    vertical: false
-    replay_label: Rewind the petals and let them fall again
-  footer: Rabes = <b>R</b>uby <b>A</b>ctor-<b>B</b>ased <b>E</b>vent <b>S</b>ourcing
-  nav_label: Site
+  demo_label: Live actors and their event log
+  demo:
+    live: LIVE
+    latest: Latest →
+    no_bids: No bids
+    account: Account
+    open: Open
+    sold: Sold
+    unsold: Unsold
+  docs_title: Docs
+  docs:
+    - { title: Get started, text: Up to your first aggregate, href: getting-started.html }
+    - { title: How it works, text: "Mailboxes, rebalancing, persistence, failures", href: concepts/ }
+    - { title: Using with Rails, text: Generators and production setup, href: rails.html }
+    - { title: Sample app, text: An auction house, href: sample-app.html }
+    - { title: FAQ, text: "Why Ractors, and how this compares to Akka", href: faq.html }
+    - { title: Development, text: Tests and demos, href: development.html }
