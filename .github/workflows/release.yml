@@ -30,7 +30,12 @@ jobs:
           echo "tag=$tag rabes=$core rabes-rails=$rails"
           test "$tag" = "$core" && test "$tag" = "$rails"
 
-      - uses: rubygems/configure-rubygems-credentials@v1.0.0
+      # owner: the RubyGems.org account that owns the gems. Only needed to create a
+      # gem through a pending trusted publisher (the first release); ignored after that.
+      # Supported from v2.2.0.
+      - uses: rubygems/configure-rubygems-credentials@v2.2.0
+        with:
+          owner: '258137'
 
       # rabes-rails depends on rabes, so rabes goes first.
       - name: Build and push rabes
@@ -38,6 +43,11 @@ jobs:
         run: |
           gem build rabes.gemspec
           gem push rabes-*.gem
+
+      # A fresh key for the second gem, in case the first one is scoped to rabes.
+      - uses: rubygems/configure-rubygems-credentials@v2.2.0
+        with:
+          owner: '258137'
 
       - name: Build and push rabes-rails
         working-directory: rabes-rails
