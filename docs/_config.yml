@@ -4,6 +4,9 @@ lang: ja
 # sitemap.xml・canonical の絶対URL。GitHub Pages も同じ値を入れるが、手元のビルドでも揃うよう明記する
 url: https://ya-suzuki.github.io
 baseurl: /rabes
+# Google Search Console の所有確認。jekyll-seo-tag が {% seo %} でメタタグを出す
+webmaster_verifications:
+  google: z10BYWX3nqpHnY6CYFDldu0wctn7Qv0m6221vqjAuZM
 
 # 日本語はルート、英語は /en/ 以下。対訳ページは URL の /en の有無で対応させる
 defaults:
