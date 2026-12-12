@@ -1,6 +1,9 @@
 title: Rabes
 description: Ruby 4.0 の Ractor で動くアクター型イベントソーシングライブラリ
 lang: ja
+# sitemap.xml・canonical の絶対URL。GitHub Pages も同じ値を入れるが、手元のビルドでも揃うよう明記する
+url: https://ya-suzuki.github.io
+baseurl: /rabes
 
 # 日本語はルート、英語は /en/ 以下。対訳ページは URL の /en の有無で対応させる
 defaults:
@@ -20,6 +23,8 @@ plugins:
   # テーマが使うプラグイン。gemのテーマなら自動で読まれるが、remote_themeでは明示が要る
   - jekyll-include-cache
   - jekyll-seo-tag
+  # 検索エンジン向けの /sitemap.xml（Search Console に送る）
+  - jekyll-sitemap
 
 color_scheme: rabes
 
