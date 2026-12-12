@@ -38,19 +38,21 @@ jobs:
           owner: '258137'
 
       # rabes-rails depends on rabes, so rabes goes first.
+      # A version that is already on RubyGems.org is skipped, so a failed release
+      # can be retried with the same tag.
       - name: Build and push rabes
         working-directory: rabes-core
-        run: |
-          gem build rabes.gemspec
-          gem push rabes-*.gem
+        run: ../.github/scripts/push-gem rabes
 
       # A fresh key for the second gem, in case the first one is scoped to rabes.
+      # The action refuses to overwrite a key in ~/.gem/credentials, so remove it first.
+      - name: Remove the first key
+        run: rm -f ~/.gem/credentials
+
       - uses: rubygems/configure-rubygems-credentials@v2.2.0
         with:
           owner: '258137'
 
       - name: Build and push rabes-rails
         working-directory: rabes-rails
-        run: |
-          gem build rabes-rails.gemspec
-          gem push rabes-rails-*.gem
+        run: ../.github/scripts/push-gem rabes-rails

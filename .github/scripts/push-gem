@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Builds and pushes one gem from its directory, unless that version is already published.
+# Usage (in the gem's directory): push-gem NAME
+set -euo pipefail
+name="$1"
+gem build "$name.gemspec" --output "$name.gem"
+version=$(ruby -rrubygems/package -e 'print Gem::Package.new(ARGV[0]).spec.version' "$name.gem")
+status=$(curl -s -o /dev/null -w '%{http_code}' "https://rubygems.org/api/v2/rubygems/$name/versions/$version.json")
+if [ "$status" = 200 ]; then
+  echo "$name $version is already on RubyGems.org; skipping."
+  exit 0
+fi
+gem push "$name.gem"
