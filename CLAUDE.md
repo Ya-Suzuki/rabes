@@ -4,7 +4,7 @@ Claude Code (claude.ai/code) 向けのプロジェクトガイダンス。
 
 ## プロジェクト概要
 
-**Rabes**（レイブズ。**R**uby **A**ctor-**B**ased **E**vent **S**ourcing。熱狂の raves も掛けている） - Ruby 4.0のRactorを使ったアクターベースのイベントソーシングライブラリ。
+**Rabes**（レイブズ。**R**uby **A**ctor-**B**ased **E**vent **S**ourcing） - Ruby 4.0のRactorを使ったアクターベースのイベントソーシングライブラリ。
 
 ## パッケージ構成
 

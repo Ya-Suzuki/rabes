@@ -2,64 +2,64 @@
 
 **Ractor-based Actor Event Sourcing for Ruby**
 
-RubyのRactor（Ruby 4.0+）を使った、アクターベースのイベントソーシングライブラリ。
-Akkaにインスパイアされた設計で、少数のRactor上に多数の軽量アクターを載せる。
+An actor-based event sourcing library built on Ruby's Ractor (Ruby 4.0+).
+Inspired by Akka, it runs many lightweight actors on a small number of Ractors.
 
-名前の由来: **R**uby **A**ctor-**B**ased **E**vent **S**ourcing。読みは「レイブズ」（/reɪbz/）で、イベントソーシングへの熱狂（raves）も掛けている。
+Rabes (pronounced /reɪbz/) stands for **R**uby **A**ctor-**B**ased **E**vent **S**ourcing.
 
-ドキュメント: https://ya-suzuki.github.io/rabes/ （仕組みの解説やよくある疑問はこちら。English: https://ya-suzuki.github.io/rabes/en/ ）
+Documentation: https://ya-suzuki.github.io/rabes/en/ (how it works and FAQ; 日本語: https://ya-suzuki.github.io/rabes/ )
 
-## 特徴
+## Features
 
-- **Ractor Native**: GVLを回避した真の並列処理
-- **軽量アクター**: アクターはRactorではなくシャードRactor内のエントリ。数万アクターでもRactorはコア数程度
-- **アクター単位のメールボックス**: 公平なスケジューリング、容量の上限、アクター間メッセージング
-- **リバランス**: 負荷が偏ると、溜まっているアクターを空いているシャードへ移す
-- **Event Sourcing**: イベントを永続化し、状態を再構築可能
-- **Actor Model**: メッセージパッシングによる安全な並行処理
-- **楽観ロック**: 複数プロセスから同じ集約に書いても整合する
-- **スナップショット**: 一定イベントごとに状態を保存し、復元を速くする
-- **Passivation**: アイドル時・上限超過時にActorを自動解放してメモリ節約
-- **Let it crash**: アクターの例外は状態を捨てて復元、シャードRactorの異常終了は自動リスタート
-- **EventBus**: 非同期イベントハンドリング
+- **Ractor native**: true parallelism without the GVL
+- **Lightweight actors**: an actor is an entry inside a shard Ractor, not a Ractor of its own. Tens of thousands of actors still need only about one Ractor per core
+- **Per-actor mailboxes**: fair scheduling, capacity limits, and messaging between actors
+- **Rebalancing**: when load is uneven, busy actors move to idle shards
+- **Event sourcing**: events are persisted and state is rebuilt from them
+- **Actor model**: safe concurrency through message passing
+- **Optimistic locking**: stays consistent when several processes write to the same aggregate
+- **Snapshots**: state is saved every N events to speed up recovery
+- **Passivation**: idle actors, or actors over the limit, are released from memory automatically
+- **Let it crash**: an actor that raises drops its state and recovers; a shard Ractor that dies is restarted
+- **EventBus**: asynchronous event handlers
 
-## パッケージ構成
+## Packages
 
 ```
 rabes/
-├── rabes-core/               # コアライブラリ (gem "rabes")
-├── rabes-rails/              # Rails統合 (gem "rabes-rails")
-├── examples/auction_house/   # Railsのサンプルアプリ
-└── docs/                     # ドキュメントサイト（GitHub Pages）
+├── rabes-core/               # core library (gem "rabes")
+├── rabes-rails/              # Rails integration (gem "rabes-rails")
+├── examples/auction_house/   # Rails sample app
+└── docs/                     # documentation site (GitHub Pages)
 ```
 
-## サンプルアプリ
+## Sample app
 
-[`examples/auction_house`](examples/auction_house) は、ネットオークションを題材にした Rails アプリです。1出品 = 1アクターでの同時入札、イベント履歴からのタイムトラベル表示、作り直せる読みモデルを、画面とコマンドで確かめられます。
+[`examples/auction_house`](examples/auction_house) is a Rails app built around an online auction. It shows concurrent bidding with one actor per listing, time-travel views from the event history, and read models that can be rebuilt, through both a UI and commands.
 
-## 必要環境
+## Requirements
 
 | | |
 |---|---|
-| Ruby | 4.0 以上（`Ractor::Port` を使う） |
-| データベース | PostgreSQL（`pg` gem）。Ractorから使えないドライバ（`sqlite3`、`mysql2`）には対応しない |
-| Rails（rabes-rails） | 7.0 以上。サンプルアプリは 8.1 で確認 |
+| Ruby | 4.0 or later (uses `Ractor::Port`) |
+| Database | PostgreSQL (`pg` gem). Drivers that cannot be used from Ractors (`sqlite3`, `mysql2`) are not supported |
+| Rails (rabes-rails) | 7.0 or later. The sample app is tested on 8.1 |
 
-テストやデモではメモリ上のEventStoreを使えるので、PostgreSQLは無くても動く。
+Tests and demos can use the in-memory EventStore, so PostgreSQL is optional.
 
-## インストール
+## Installation
 
 ```ruby
 # Gemfile
 gem "rabes"
 
-# Rails統合が必要な場合
+# For Rails integration
 gem "rabes-rails"
 ```
 
-## 基本的な使い方
+## Usage
 
-### 1. Aggregateの定義
+### 1. Define an aggregate
 
 ```ruby
 class BankAccount < Rabes::PersistentActor
@@ -112,14 +112,14 @@ class BankAccount < Rabes::PersistentActor
 end
 ```
 
-### 2. 設定とEventStore
+### 2. Configuration and EventStore
 
 ```ruby
 Rabes.configure do |c|
-  # メモリ（テスト用）
+  # In memory (for tests)
   c.event_store = Rabes::EventStore::Memory.new
 
-  # PostgreSQL（本番用）
+  # PostgreSQL (for production)
   c.event_store = Rabes::EventStore::Postgres.new(
     host: "localhost",
     dbname: "myapp",
@@ -127,17 +127,17 @@ Rabes.configure do |c|
     password: "password"
   )
 
-  c.shard_count = 4                # シャードRactor数（デフォルト: コア数）
-  c.passivate_after = 300          # アイドル何秒でメモリから解放するか
-  c.max_actors_per_shard = 10_000  # 1シャードがメモリに保持する上限（LRU）
-  c.throughput = 5                 # 1アクターを続けて処理するメッセージ数
-  c.mailbox_capacity = 1_000       # 1アクターに溜められるメッセージ数（デフォルト: 無制限）
-  c.snapshot_every = 100           # 何イベントごとにスナップショットを保存するか。false で無効
-  c.rebalance = true               # 負荷が偏ったらアクターを空いているシャードへ移す（調整は自動）
+  c.shard_count = 4                # number of shard Ractors (default: number of cores)
+  c.passivate_after = 300          # seconds of idleness before an actor is released from memory
+  c.max_actors_per_shard = 10_000  # actors a shard keeps in memory (LRU)
+  c.throughput = 5                 # messages processed for one actor before moving to the next
+  c.mailbox_capacity = 1_000       # messages that can queue up for one actor (default: unlimited)
+  c.snapshot_every = 100           # save a snapshot every N events; false to disable
+  c.rebalance = true               # move actors to idle shards when load is uneven (self-tuning)
 end
 ```
 
-### 3. 使用
+### 3. Use it
 
 ```ruby
 account = BankAccount.new("account-123")
@@ -145,84 +145,84 @@ account.deposit(1000)
 account.withdraw(300)
 puts account.balance  # => 700
 
-# 再起動後も状態が復元される
+# State is recovered after a restart
 recovered = BankAccount.new("account-123")
 puts recovered.balance  # => 700
 ```
 
-### 4. イベントハンドラ
+### 4. Event handlers
 
 ```ruby
 Rabes.subscribe(BankAccount::MoneyDeposited) do |event, metadata|
   # metadata: { stream_id: "BankAccount-account-123", actor_id: "account-123", version: 3 }
-  puts "#{metadata[:actor_id]} に #{event.amount} 入金"
+  puts "#{metadata[:actor_id]} received #{event.amount}"
 end
 ```
 
-ハンドラへの配送は at-most-once で、同じプロセスの中だけで行われる（イベントを書いた直後にプロセスが落ちると、そのイベントはハンドラに届かない）。読みモデルのように取りこぼせない用途では、`metadata[:version]` を使って重複を無視し、欠落をイベントストアから埋める。その実装例が [サンプルアプリの `Projections`](examples/auction_house/app/projections/projections.rb) にある。
+Handlers are delivered at-most-once and only within the same process (if the process dies right after writing an event, handlers never see it). For uses that cannot miss events, such as read models, use `metadata[:version]` to ignore duplicates and fill gaps from the event store. See [`Projections` in the sample app](examples/auction_house/app/projections/projections.rb) for an example.
 
-## コンポーネント
+## Components
 
 ### PersistentActor
 
-集約の定義。インスタンスはRactorを持たない軽いハンドルで、コマンドはシャードRactorに転送される。
+Defines an aggregate. An instance is a lightweight handle with no Ractor; commands are forwarded to a shard Ractor.
 
 ```ruby
 class MyActor < Rabes::PersistentActor
-  def initial_state       # 初期状態
-  def handle(cmd, state)  # コマンド処理 → [:persist, event, ...] | [:reject, reason] | [:noop]
-  def apply_event(e, s)   # イベント適用 → 新しい状態
+  def initial_state       # initial state
+  def handle(cmd, state)  # handle a command → [:persist, event, ...] | [:reject, reason] | [:noop]
+  def apply_event(e, s)   # apply an event → new state
 end
 ```
 
-`send_command_sync` の戻り値は `[:ok, event]` / `[:rejected, reason]` / `[:noop]`。
-`handle` / `apply_event` が例外を投げた場合は `Rabes::ActorCrashed` が呼び出し側に上がる。
+`send_command_sync` returns `[:ok, event]`, `[:rejected, reason]` or `[:noop]`.
+If `handle` or `apply_event` raises, the caller gets `Rabes::ActorCrashed`.
 
 ### ActorSystem
 
-シャードRactorの集合。`stream_id` のハッシュでシャード（ホーム）を決め、同じ集約のコマンドは1つのシャードで直列に処理される。
+The set of shard Ractors. The hash of `stream_id` picks a shard (the actor's home), and commands for the same aggregate are processed one at a time on one shard.
 
 ```ruby
 Rabes.system.stats
 # => { shard_count: 4, active_count: 1234, queued: 0, dropped: 0,
 #      migrations: 0, relocated: 0, restarts: {}, shards: [...] }
 
-# 明示的に作ることもできる
+# You can also create one explicitly
 system = Rabes::ActorSystem.new(event_store: store, shard_count: 2)
 account = BankAccount.new("account-123", system: system)
 ```
 
-デフォルトの `Rabes.system` は最初のコマンドで起動する。
+The default `Rabes.system` starts on the first command.
 
-### メールボックス
+### Mailboxes
 
-メールボックスはアクターごとに持つ。シャードは、メッセージを持つアクターを順番に `throughput` 件ずつ処理する（Akkaのディスパッチャと同じ方式）。あるアクターにコマンドが大量に溜まっていても、同じシャードの他のアクターは `throughput` 件ごとに順番が回ってくる。同じアクター宛てのメッセージは必ず到着順に処理される。
+Each actor has its own mailbox. A shard takes turns among actors with pending messages, processing up to `throughput` messages for each (the same approach as Akka's dispatcher). Even if one actor has a large backlog, other actors on the same shard get a turn every `throughput` messages. Messages to the same actor are always processed in arrival order.
 
-`mailbox_capacity` を設定すると、溜まっているメッセージがその数に達したアクターは新しいメッセージを受け付けなくなる。`send_command_sync` は `Rabes::MailboxFull` を上げ、`send_command` は警告を出して破棄する。処理が追いつかないときにメモリを使い続ける代わりに、送り手に過負荷を伝える。
+With `mailbox_capacity` set, an actor whose queue reaches that size stops accepting new messages: `send_command_sync` raises `Rabes::MailboxFull`, and `send_command` warns and drops the message. Instead of growing memory when processing falls behind, the sender learns that the system is overloaded.
 
-### リバランス
+### Rebalancing
 
-ハッシュでの割り当ては、アクターが多ければ均等になるが、忙しいアクターがたまたま同じシャードに集まると、そのシャードだけが詰まって他のコアが空く。ActorSystemは各シャードの負荷を見て、溜まっているアクターをメールボックスごと空いているシャードへ移す。
+Hash-based placement evens out with many actors, but if busy actors happen to land on the same shard, that shard backs up while other cores sit idle. The ActorSystem watches the load on each shard and moves a backed-up actor, with its mailbox, to an idle shard.
 
-いつ・どれを移すかに調整用の設定は無い。各シャードがメッセージ1件の処理時間とアクターの復元時間を実測していて、次の条件を満たすときだけ移す。
+There are no settings for when or what to move. Each shard measures how long a message takes and how long recovering an actor takes, and an actor is moved only when:
 
-- 手が空くシャードがある（全シャードが忙しいときは、移しても手間のぶん遅くなるだけなので何もしない）
-- 移動の手間（復元時間を含む）を払っても、そのアクターの処理が今のシャードで待つより早く終わる
+- some shard will be free (when every shard is busy, moving only adds overhead, so nothing happens)
+- even after paying the cost of the move (including recovery), the actor's work finishes sooner than if it waited on its current shard
 
-負荷を調べる間隔も、偏りがある間は短く（10ms）、無ければ長く（最大0.5秒）なる。
+The check interval adapts too: short (10ms) while load is uneven, longer (up to 0.5s) otherwise.
 
-- 移動中もアクターごとのメッセージ順序は保たれる
-- 状態は運ばず、移動先がスナップショットとイベントから復元する
-- 1つのアクターにだけ負荷が集中している場合は移さない（1アクターは1シャードでしか処理できない）
+- Message order per actor is preserved during a move
+- State is not transferred; the new shard recovers it from the snapshot and events
+- If the load is concentrated on a single actor, it is not moved (an actor can only be processed on one shard)
 
 ```ruby
-system.migrate("BankAccount-123", 2)   # 手動で移すこともできる
+system.migrate("BankAccount-123", 2)   # you can also move an actor manually
 system.shard_index("BankAccount-123")  # => 2
 ```
 
-### アクター間メッセージング
+### Messaging between actors
 
-`handle` の中で他のアクターのハンドルを作り、非同期のコマンドを送れる。
+Inside `handle`, you can create a handle for another actor and send it an asynchronous command.
 
 ```ruby
 def deposit_later(amount) = send_command(Deposit[amount])
@@ -236,70 +236,70 @@ def handle(command, state)
 end
 ```
 
-- 送信は、そのコマンドのイベントが永続化された後に行われる。コマンドが例外で落ちた場合は送られない
-- 配送は at-most-once。永続化の直後にプロセスが落ちると失われるので、確実に届けたい連携はイベントハンドラ（`Rabes.subscribe`）側で行う
-- `handle` の中で返信を待つこと（`send_command_sync` / `state`）はできない
+- Messages are sent after the command's events are persisted. If the command raises, nothing is sent
+- Delivery is at-most-once. Messages are lost if the process dies right after persisting, so do integrations that must arrive in an event handler (`Rabes.subscribe`)
+- You cannot wait for a reply inside `handle` (`send_command_sync` / `state`)
 
 ### EventStore
 
-イベントの永続化を担当。追記は期待バージョンつきの楽観ロックで、競合したらシャードが状態を読み直してコマンドを判定し直す。
+Persists events. Appends use optimistic locking with an expected version; on a conflict, the shard reloads the state and handles the command again.
 
-| Store | 用途 | 特徴 |
-|-------|------|------|
-| `Memory` | テスト | Ractor内のHashに保存 |
-| `Postgres` | 本番 | シャードごとに1コネクション、`UNIQUE(stream_id, position)` で競合検出 |
+| Store | Use | Notes |
+|-------|-----|-------|
+| `Memory` | Tests | Stored in a Hash inside a Ractor |
+| `Postgres` | Production | One connection per shard; conflicts detected by `UNIQUE(stream_id, position)` |
 
-### スナップショット
+### Snapshots
 
-イベントが増えると、復元（Passivation後、再起動後、リバランス後）のたびに全イベントを再生するのが重くなる。Rabesは `snapshot_every` イベントごとにアクターの状態を保存し、復元時はそこから後のイベントだけを再生する。
+As events accumulate, replaying all of them on every recovery (after passivation, a restart or rebalancing) gets expensive. Rabes saves the actor's state every `snapshot_every` events and, on recovery, replays only the events after it.
 
 ```ruby
 class Ledger < Rabes::PersistentActor
-  snapshot_every 500    # このクラスだけ間隔を変える（nil で無効）
-  snapshot_schema 2     # state の形や apply_event の意味を変えたら上げる
+  snapshot_every 500    # a different interval for this class only (nil disables)
+  snapshot_schema 2     # bump when the shape of state or the meaning of apply_event changes
 end
 ```
 
-- スナップショットはストリームごとに最新の1つだけ。イベントは消さない
-- `snapshot_schema` の番号が違う古いスナップショットは使われず、イベントの再生で作り直される
-- PostgreSQLでは `rabes_snapshots` テーブルに保存する（`Postgres.create_schema` が作成）。state は Marshal で保存するので、Marshal できるオブジェクトであること
+- Only the latest snapshot is kept per stream. Events are never deleted
+- Old snapshots with a different `snapshot_schema` are ignored and rebuilt by replaying events
+- In PostgreSQL, snapshots are stored in the `rabes_snapshots` table (created by `Postgres.create_schema`). State is saved with Marshal, so it must be Marshal-able
 
 ### Passivation
 
-メモリ上のアクター状態は、`passivate_after` 秒アイドルが続くか、シャードの保持数が `max_actors_per_shard` を超えると解放される。次のコマンドでイベントから復元される。
+An actor's in-memory state is released after `passivate_after` seconds of idleness, or when a shard holds more than `max_actors_per_shard` actors. It is recovered from events on the next command.
 
 ```ruby
-account.stop  # 明示的に解放
+account.stop  # release explicitly
 ```
 
-### 障害処理
+### Failure handling
 
-| 層 | きっかけ | 動作 |
-|----|---------|------|
-| アクター | `handle` / `apply_event` の例外 | そのアクターの状態だけ破棄。同じシャードの他のアクターは影響なし |
-| シャード | シャードRactorの異常終了 | `Supervisor` が再起動（デフォルト3回/60秒まで）。アクターは順次復元 |
+| Level | Trigger | Behavior |
+|-------|---------|----------|
+| Actor | `handle` / `apply_event` raises | Only that actor's state is discarded. Other actors on the same shard are unaffected |
+| Shard | A shard Ractor dies | `Supervisor` restarts it (by default up to 3 times in 60 seconds). Actors are recovered as needed |
 
 ### EventBus
 
-イベントが永続化された後に、メインRactorのスレッドでハンドラを呼び出す。非同期コマンド（`send_command`）でも呼ばれる。
+Calls handlers on a thread in the main Ractor after events are persisted. Handlers are also called for asynchronous commands (`send_command`).
 
 ```ruby
 Rabes.subscribe(SomeEvent) { |event, metadata| ... }
-Rabes.subscribe_all { |event, metadata| ... }  # 全イベント
+Rabes.subscribe_all { |event, metadata| ... }  # all events
 
-# ハンドラの呼び出しを包む（rabes-railsはRailsのexecutorで包んでいる）
+# Wrap handler calls (rabes-rails wraps them in the Rails executor)
 Rabes.event_bus.around_publish { |publish| SomeLock.synchronize { publish.call } }
 ```
 
-- 配送は at-most-once（「基本的な使い方 4」を参照）
-- ハンドラが例外を投げても、警告を出して次のハンドラへ進む
+- Delivery is at-most-once (see "Usage 4")
+- If a handler raises, a warning is printed and the next handler runs
 
-## 開発
+## Development
 
-どれもリポジトリ直下から始める。
+Start each from the repository root.
 
 ```bash
-# PostgreSQL起動（Docker）。無くてもPostgreSQL以外のテストは動く（該当スペックはスキップ）
+# Start PostgreSQL (Docker). Without it, the PostgreSQL specs are skipped and the rest still run
 docker compose up -d
 
 # rabes-core
@@ -307,37 +307,37 @@ cd rabes-core
 bundle install
 bundle exec rspec
 
-# rabes-rails（最小のRailsアプリを起動して、Railtieとジェネレータを検証する）
+# rabes-rails (boots a minimal Rails app to test the Railtie and generators)
 cd rabes-rails
 bundle install
 bundle exec rspec
 
-# サンプルアプリ
+# sample app
 cd examples/auction_house
 bundle install
 bin/rails db:setup
 bin/rails test
 ```
 
-### デモスクリプト（rabes-core/examples）
+### Demo scripts (rabes-core/examples)
 
-`cd rabes-core && ruby examples/<ファイル名>` で実行する。`postgres_demo.rb` 以外はPostgreSQL不要。
+Run with `cd rabes-core && ruby examples/<file>`. Only `postgres_demo.rb` needs PostgreSQL.
 
-| ファイル | 内容 |
+| File | What it shows |
 |---|---|
-| `bank_account.rb` | 基本の集約（入金・出金・残高不足の拒否・復元） |
-| `async_demo.rb` | 非同期コマンドとイベントハンドラ |
-| `event_handler_demo.rb` | イベントの種類ごとのハンドラと全イベントのハンドラ |
-| `passivation_demo.rb` | アイドルなアクターの解放と、イベントからの復元 |
-| `supervisor_demo.rb` | アクター単位のクラッシュと、シャードRactorの再起動 |
-| `transfer_demo.rb` | アクター間メッセージング（口座間の送金） |
-| `many_actors_demo.rb` | 多数のアクターを少数のRactorに載せたときのメモリと処理速度（引数でアクター数） |
-| `postgres_demo.rb` | PostgreSQLのEventStore、復元、楽観ロック |
+| `bank_account.rb` | A basic aggregate (deposit, withdraw, rejecting insufficient funds, recovery) |
+| `async_demo.rb` | Asynchronous commands and event handlers |
+| `event_handler_demo.rb` | Handlers per event type and for all events |
+| `passivation_demo.rb` | Releasing idle actors and recovering them from events |
+| `supervisor_demo.rb` | Actor-level crashes and shard Ractor restarts |
+| `transfer_demo.rb` | Messaging between actors (transfers between accounts) |
+| `many_actors_demo.rb` | Memory and throughput with many actors on a few Ractors (number of actors as an argument) |
+| `postgres_demo.rb` | The PostgreSQL EventStore, recovery and optimistic locking |
 
-## アーキテクチャ
+## Architecture
 
 ```
- BankAccount.new(id)          ハンドル（Ractorなし）
+ BankAccount.new(id)          handle (no Ractor)
         │ command
         ▼
 ┌──────────────────────────────────────────────┐
@@ -345,16 +345,16 @@ bin/rails test
 └───────┬──────────────────────┬───────────────┘
         ▼                      ▼
 ┌────────────────┐     ┌────────────────┐
-│ Shard (Ractor) │     │ Shard (Ractor) │  … コア数ぶん（Supervisorが監視）
+│ Shard (Ractor) │     │ Shard (Ractor) │  … one per core (watched by Supervisor)
 │ actors = {     │     │ actors = {     │
-│  id => state,  │     │  id => state,  │  ← アクターはここのエントリ
+│  id => state,  │     │  id => state,  │  ← actors are entries here
 │  id => state } │     │  id => state } │
 │ Journal        │     │ Journal        │
 └───┬────────┬───┘     └───┬────────┬───┘
     │        │ append(expected_version)
     │        ▼             │        ▼
     │   ┌──────────────────────────────┐
-    │   │ EventStore (PostgreSQL等)    │
+    │   │ EventStore (PostgreSQL etc.) │
     │   └──────────────────────────────┘
     ▼ publish              ▼
 ┌─────────────────┐     ┌──────────────────────┐
@@ -363,15 +363,15 @@ bin/rails test
 └─────────────────┘     └──────────────────────┘
 ```
 
-### Railsで使う場合
+### Using with Rails
 
 ```bash
-rails generate rabes:install          # マイグレーション（events / snapshots）と config/initializers/rabes.rb
+rails generate rabes:install          # migrations (events / snapshots) and config/initializers/rabes.rb
 rails db:migrate
 rails generate rabes:aggregate Order  # app/aggregates/order.rb
 ```
 
-`config/initializers/rabes.rb` の `config.rabes` に書いた設定（`shard_count` / `passivate_after` / `max_actors_per_shard` / `throughput` / `mailbox_capacity` / `snapshot_every` / `rebalance`）がRabes本体に渡る。接続先は `database.yml` から取る。既存のアプリにスナップショット用のテーブルだけ足す場合は `rails rabes:create_schema`（無いテーブルだけ作る）。
+Settings in `config.rabes` in `config/initializers/rabes.rb` (`shard_count` / `passivate_after` / `max_actors_per_shard` / `throughput` / `mailbox_capacity` / `snapshot_every` / `rebalance`) are passed to Rabes. The database connection comes from `database.yml`. To add only the snapshot table to an existing app, run `rails rabes:create_schema` (creates only missing tables).
 
 ```ruby
 # config/initializers/rabes.rb
@@ -383,29 +383,29 @@ Rails.application.config.rabes = {
 Rabes.subscribe_all { |event, metadata| Projections.apply(event, metadata) }
 ```
 
-rabes-railsが自動で行うこと:
+What rabes-rails does for you:
 
-- イベントハンドラをRailsのexecutorで包んで呼ぶ（DB接続の返却、コードの再読み込みとの排他）
-- 開発環境でコードを再読み込みする前にActorSystemを止める。次のコマンドで作り直され、アクターはイベントから戻る（止めないと、シャードに残った古いクラスのアクターで最初のコマンドが失敗する）
+- Calls event handlers inside the Rails executor (returns DB connections, excludes code reloading)
+- In development, stops the ActorSystem before code is reloaded. It is recreated on the next command and actors are recovered from events (otherwise the first command fails against actors of the old classes left in the shards)
 
-気をつけること:
+Things to keep in mind:
 
-- `handle` / `apply_event` はシャードRactorの中で動く。ActiveRecordやグローバルな状態には触れず、引数だけを使う
-- リクエストやテストの中で読みモデルの反映を待つときは、クエリキャッシュに注意する（同じSQLの結果がキャッシュされ、いつまでも変わらないように見える）。`ActiveRecord::Base.uncached` の中で確かめる
-- リバランスが働くのはプロセス内のシャード間だけ（プロセスをまたいだ移動はしない）
-- シャードRactorはプロセスごとに持つ。Pumaのクラスタモードでは各ワーカーが独立したActorSystemになる
-- ワーカーをまたいだ同時書き込みは楽観ロックで検出・再試行されるので整合性は保たれる（メモリ上のアクターは「単一ライターの保証」ではなく「状態キャッシュ + プロセス内の直列化」）
-- PostgreSQLのコネクション数は、プロセスあたり `shard_count + 1`
+- `handle` / `apply_event` run inside a shard Ractor. Use only their arguments; don't touch ActiveRecord or global state
+- When a request or test waits for a read model to update, watch out for the query cache (the same SQL returns a cached result and seems never to change). Check inside `ActiveRecord::Base.uncached`
+- Rebalancing works only between shards in one process (actors are not moved across processes)
+- Each process has its own shard Ractors. In Puma cluster mode, each worker has an independent ActorSystem
+- Concurrent writes from different workers are detected and retried by optimistic locking, so consistency holds (in-memory actors are a "state cache + serialization within a process", not a "single-writer guarantee")
+- PostgreSQL connections: `shard_count + 1` per process
 
-実際に動くアプリは [`examples/auction_house`](examples/auction_house) を参照。
+See [`examples/auction_house`](examples/auction_house) for a working app.
 
-## Ractor制約
+## Ractor constraints
 
-- Ractor間で渡せるのは **shareable objects** のみ
-  - 数値、Symbol、frozen String、`Data.define`
-- 可変オブジェクトの共有不可 → 競合状態を設計レベルで防止
-- `pg` gemはRactor safe、`sqlite3`/`mysql2`はRactor unsafe
+- Only **shareable objects** can be passed between Ractors
+  - numbers, Symbols, frozen Strings, `Data.define`
+- Mutable objects cannot be shared → race conditions are prevented by design
+- The `pg` gem is Ractor safe; `sqlite3` / `mysql2` are not
 
-## ライセンス
+## License
 
-MIT（[LICENSE](LICENSE)）
+MIT ([LICENSE](LICENSE))
