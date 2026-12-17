@@ -5,7 +5,7 @@
 An actor-based event sourcing library built on Ruby's Ractor (Ruby 4.0+).
 Inspired by Akka, it runs many lightweight actors on a small number of Ractors.
 
-Rabes (pronounced /reɪbz/) stands for **R**uby **A**ctor-**B**ased **E**vent **S**ourcing.
+Rabes stands for **R**uby **A**ctor-**B**ased **E**vent **S**ourcing. It's pronounced like "raves", which is also what the author does about event sourcing.
 
 Documentation: https://ya-suzuki.github.io/rabes/en/ (how it works and FAQ; 日本語: https://ya-suzuki.github.io/rabes/ )
 
