@@ -36,19 +36,20 @@ bin/rails auction:bidding_war     # 20 bidders × 10 bids on one listing at once
 ```
 
 ```
-bids: 200 (542/s)
-  accepted: 78
-  rejected: 122 (below the minimum bid)
+bids: 200 (5039/s)
+  accepted: 33
+  rejected: 166 (below the minimum bid)
+  rejected: 1 (you are already the highest bidder)
 
 checks
   accepted bids = recorded bid events: OK
   every bid is at least 100 above the previous highest: OK
-  last bid = highest accepted bid (19700): OK
+  last bid = highest accepted bid (22900): OK
 ```
 
 (The task prints these lines in Japanese.)
 
-Each bidder reads the current price from the event store and bids above it, but other bids are processed in between. Because the actor decides one bid at a time, bids based on a stale price are correctly rejected. The app has no locks.
+Bidders don't check the current price before bidding. The actor decides one bid at a time whether it meets the minimum, and if it doesn't, the bid is rejected and that's it: no pre-check, no retry. The app has no locks.
 
 ## Time travel
 

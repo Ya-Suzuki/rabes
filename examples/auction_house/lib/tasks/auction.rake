@@ -22,12 +22,7 @@ namespace :auction do
     auction = Auction.ref(id)
     stream = StoredEvent.for_stream(auction.stream_id)
     before = stream.count
-    # 今の最低入札額。イベントストアの最後の入札（無ければ出品）イベントから求める
     starting_price = stream.where(event_type: Auction::Opened.name).first.event.starting_price
-    minimum_bid = lambda do
-      last_bid = StoredEvent.uncached { stream.where(event_type: Auction::BidPlaced.name).last }
-      last_bid ? last_bid.event.amount + Auction::MIN_INCREMENT : starting_price
-    end
 
     puts "#{threads}人が #{per_thread}回ずつ、同じ出品（#{id}）に同時に入札します..."
     started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
@@ -35,10 +30,10 @@ namespace :auction do
     results = threads.times.map do |t|
       Thread.new do
         bidder = "bidder-#{t + 1}"
-        per_thread.times.map do
-          # 最新の価格を見てから入札する。見てから入札が届くまでの間に、他の人の入札が
-          # 先に処理されているかもしれない。その判断はアクターが1件ずつ行う
-          amount = minimum_bid.call + rand(0..3) * Auction::MIN_INCREMENT
+        per_thread.times.map do |round|
+          # 今の価格は見ずに、ラウンドが進むごとに上がる額で入札する。
+          # 他の人の入札が先に処理されていれば、アクターが拒否して終わり（やり直さない）
+          amount = starting_price + (round * threads + rand(threads * 2)) * Auction::MIN_INCREMENT
           auction.call(Auction::PlaceBid[bidder, amount])
           [amount, :ok]
         rescue Auction::Refused => e
