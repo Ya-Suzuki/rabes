@@ -48,15 +48,16 @@ bin/rails server
 
 ## アーキテクチャ
 
-**アクター ≠ Ractor**。Ractorはシャード数（≒コア数）だけ作り、アクターはシャードRactor内のHashエントリ（behavior + state + version）として同居する（Akkaのディスパッチャ方式）。アクター数を増やしてもRactorは増えない。アクターの置き場所は `crc32(stream_id)` で決まるホームが基本で、負荷が偏ると空いているシャードへ移される。
+**アクター ≠ Ractor**。Ractorはシャード数（≒コア数）だけ作り、アクターはシャードRactor内のHashエントリ（集約のインスタンス + version）として同居する（Akkaのディスパッチャ方式）。アクター数を増やしてもRactorは増えない。アクターの置き場所は `crc32(stream_id)` で決まるホームが基本で、負荷が偏ると空いているシャードへ移される。
 
 ### コアコンポーネント (rabes-core/lib/rabes/)
 
 | ファイル | 役割 |
 |---------|------|
-| `persistent_actor.rb` | 集約の定義（`initial_state` / `handle` / `apply_event`）と、コマンドを転送するだけの軽いハンドル。Ractorは持たない |
+| `aggregate.rb` | 集約の定義（`initialize` / `command` / `on` / `apply`）。状態はインスタンス変数。apply したイベントは未保存として溜めるだけで、保存しない |
+| `ref.rb` | 集約への参照（`Aggregate.ref(id)`）。クラスとIDだけを持ち、`call` / `tell` でコマンドを送るだけ。Ractorは持たない |
 | `actor_system.rb` | シャードRactorの起動、ルーティング（ホーム + 移動済みアクターの表）、返信待ちの管理、アクター間メッセージの配送、リバランス |
-| `shard.rb` | シャードRactor本体。アクターごとのメールボックスとスケジューリング、アクターの復元・コマンド処理・Passivation（アイドル/LRU）・アクター単位のクラッシュ処理 |
+| `shard.rb` | シャードRactor本体。集約のリポジトリも兼ねる。アクターごとのメールボックスとスケジューリング、集約の復元・コマンド処理・保存・Passivation（アイドル/LRU）・アクター単位のクラッシュ処理 |
 | `supervisor.rb` | Ractor#monitorでシャードRactorの異常終了を検知して再起動 |
 | `event_store/base.rb` | EventStore共通API、`Serialization` |
 | `event_store/memory.rb` | テスト用のインメモリEventStore |
@@ -67,15 +68,15 @@ bin/rails server
 ### メッセージフロー
 
 ```
-BankAccount.new(id).deposit(...)          # ハンドル（Main Ractor）
+BankAccount.ref(id).call(Deposit[100])    # Ref（Main Ractor）
     ↓ ActorSystem#ask → [:command, actor_class, id, stream_id, cmd, reply_port]
 Shard (Ractor)                            # stream_idごとに固定のシャード
     ↓ dispatch: 宛先アクターのメールボックスに入れる
     ↓ メッセージを持つアクターを順番に throughput 件ずつ処理
-    ↓ activate: メモリに無ければ スナップショット + それ以降のイベントから復元
-    ↓ handle(cmd, state) → [:persist, event]
-    ↓ journal.append(stream_id, expected_version, events)   # 楽観ロック
-    ↓ apply_event(event, state) → 新しい状態
+    ↓ activate: メモリに無ければ スナップショット + それ以降のイベントから集約を作る
+    ↓ aggregate.handle(cmd) → command ハンドラが apply（on ハンドラで状態が変わり、未保存として溜まる）
+    ↓ take_pending_events → journal.append(stream_id, expected_version, events)   # 楽観ロック
+    ↓ 返信 [:ok, version]（拒否なら [:rejected, error]）
     ↓ [:publish, event, metadata]
 EventPublisher (Port → Thread)
     ↓
@@ -88,15 +89,25 @@ EventBus (Main Thread) → subscribers
 - シャードは先頭のアクターを `throughput` 件（デフォルト5）処理し、残りがあれば列の最後に回す。1つのアクターにコマンドが溜まっても他のアクターを待たせ続けない
 - `Ractor.receive` にはノンブロッキング版が無いので、自分宛てに目印（`DRAINED`）を送り、それを受け取るまで読むことで「今届いている分」だけを振り分ける
 - `mailbox_capacity`（デフォルトnil=無制限）を超えたメッセージは受け付けない。同期呼び出しは `MailboxFull`、非同期は警告を出して破棄
-- `[:command]` / `[:get_state]` / `[:passivate]` はメールボックス経由（アクターごとに到着順）。`[:tick]` / `[:stats]` / `[:stop]` はシャード宛てで即時処理
+- `[:command]` / `[:peek]` / `[:passivate]` はメールボックス経由（アクターごとに到着順）。`[:tick]` / `[:stats]` / `[:stop]` はシャード宛てで即時処理
+
+### 集約（Aggregate）と参照（Ref）
+
+- 集約の定義（`Rabes::Aggregate`）と参照（`Rabes::Ref`）は別物（Akka の `Behavior` と `EntityRef` の関係）。集約のインスタンスはシャードRactorの中にだけあり、外には出ない
+- 状態はインスタンス変数。変わるのは `initialize` とイベントハンドラ（`on`）の中だけ。コマンドハンドラ（`command`）は判断して `apply` するだけ
+- `command` / `on` のブロックは `define_method` でメソッドにする。シャードRactorから呼べるよう `Ractor.make_shareable` してから渡す（外側のローカル変数を使うブロックは定義時に ArgumentError）。ハンドラの表（クラスの `@command_handlers` / `@event_handlers`）も shareable なHashにする（非メインRactorはクラスのインスタンス変数から shareable な値しか読めない）
+- `apply` は on ハンドラを呼んで状態を変え、`@__rabes_pending__` に溜める。シャードは `take_pending_events` で取り出して保存する。保存の前に状態が変わっているので、競合・拒否（apply 後）・クラッシュのときは集約を捨てて作り直す
+- 拒否は `Rabes::Rejected` のサブクラスを raise する。シャードは例外オブジェクトを返信ポートで送り（コピーされる）、`ActorSystem#ask` がそのまま raise する。送れない例外は `[:rejected_as, class, message]` で送る
+- `Ref#call` の戻り値は保存後のバージョン。データは返さない（CQS）。外から状態を読む口は無い。`ActorSystem#peek` はテスト・デバッグ用で、集約のコピーを返す
+- 集約は `Aggregate.build(id)` で作る（allocate → @id を入れる → initialize）。`replay(events)` / `handle` / `pending_events` で、シャード無しにテストできる
 
 ### アクター間メッセージング
 
-- `handle` の中で他のアクターのハンドルを作り、`send_command` を使うメソッドを呼ぶと送れる（`OtherActor.new(id).do_later(...)`）
-- シャードRactor内では、ハンドルの送信先は `Ractor.current[:rabes_context]`（そのシャードの `Shard::Outbox`）になる
-- Outboxに溜めたメッセージは、イベントの永続化が成功した後に router port → メインRactorのrouterスレッド → 宛先シャードの順で配送される。競合でやり直した回・クラッシュした回の分は送られない
+- コマンドハンドラの中で `OtherAggregate.ref(id).tell(cmd)` で送れる
+- シャードRactor内では、Ref の送信先は `Ractor.current[:rabes_context]`（そのシャードの `Shard::Outbox`）になる
+- Outboxに溜めたメッセージは、イベントの永続化が成功した後に router port → メインRactorのrouterスレッド → 宛先シャードの順で配送される。競合でやり直した回・拒否した回・クラッシュした回の分は送られない
 - 配送は at-most-once（永続化の直後にプロセスが落ちると失われる）。確実に届けたい連携はイベントを購読する側（EventBus）で行う
-- `handle` の中から `send_command_sync` / `state` は使えない（シャードが止まるため例外になる）。`apply_event` / `initial_state` からは送れない
+- コマンドハンドラの中から `Ref#call` は使えない（シャードが止まるため例外になる）。イベントハンドラ・`initialize` からは送れない
 
 ### リバランス（アクターの移動）
 
@@ -126,9 +137,9 @@ EventBus (Main Thread) → subscribers
 
 ### スナップショット
 
-- `snapshot_every`（デフォルト100）イベントごとに、シャードが `journal.save_snapshot(stream_id, schema, version, state)` で状態を保存する。ストリームごとに最新の1つだけ持つ
-- 復元は `journal.recover(stream_id, schema)` の1回で「スナップショット + 以降のイベント」を受け取り、スナップショットの state から以降のイベントだけ再生する
-- クラスごとの指定: `snapshot_every 500` / `snapshot_every nil`（無効）。`snapshot_schema 2` で番号を上げると、古い番号のスナップショットは無視される（state の形や `apply_event` の意味を変えたときに上げる）
+- `snapshot_every`（デフォルト100）イベントごとに、シャードが `journal.save_snapshot(stream_id, schema, version, state)` で状態を保存する。state は集約のインスタンス変数のHash（`{ :@balance => 100 }`、フレームワーク用の @id / pending は除く）。ストリームごとに最新の1つだけ持つ
+- 復元は `journal.recover(stream_id, schema)` の1回で「スナップショット + 以降のイベント」を受け取り、`Aggregate.restore`（initialize の後にインスタンス変数を上書き）してから以降のイベントだけ再生する
+- クラスごとの指定: `snapshot_every 500` / `snapshot_every nil`（無効）。`snapshot_schema 2` で番号を上げると、古い番号のスナップショットは無視される（状態の形やイベントハンドラの意味を変えたときに上げる）
 - スナップショットは消しても壊れても困らないキャッシュ。保存の失敗は警告だけ、読めないものは無いものとして扱う
 - PostgreSQLでは `rabes_snapshots` テーブルに Marshal で保存する（JSONだとキーの型やDataが戻らないため）
 
@@ -136,7 +147,7 @@ EventBus (Main Thread) → subscribers
 
 | 層 | きっかけ | 動作 |
 |----|---------|------|
-| アクター | `handle` / `apply_event` が StandardError / ScriptError | そのアクターの状態だけ破棄し、呼び出し側に `ActorCrashed`。次のコマンドでイベントから復元 |
+| アクター | ハンドラが StandardError / ScriptError（`Rejected` 以外） | そのアクターの状態だけ破棄し、呼び出し側に `ActorCrashed`。次のコマンドでイベントから復元 |
 | シャード | それ以外の例外でRactorが異常終了 | Supervisorが再起動。待っていた呼び出しは `ShardUnavailable`。載っていたアクターは順次復元 |
 
 ### Ractor通信パターン
@@ -178,31 +189,27 @@ MoneyDeposited = Data.define(:amount)
 event = MoneyDeposited[100]  # または MoneyDeposited.new(amount: 100)
 ```
 
-### handle() の戻り値
+### 集約
 
 ```ruby
-def handle(command, state)
-  case command
-  in Deposit(amount:)
-    [:persist, MoneyDeposited[amount]]  # イベントを永続化（複数なら [:persist, e1, e2]）
-  in Withdraw(amount:) if state[:balance] < amount
-    [:reject, :insufficient_funds]       # コマンド拒否
-  else
-    [:noop]                              # 何もしない
-  end
-end
-```
+class BankAccount < Rabes::Aggregate
+  class InsufficientFunds < Rabes::Rejected; end
 
-### apply_event() は純粋関数
-
-```ruby
-def apply_event(event, state)
-  case event
-  in MoneyDeposited(amount:)
-    state.merge(balance: state[:balance] + amount)
+  def initialize
+    @balance = 0   # 状態の初期値（引数は取らない。id は使える）
   end
-  # 必ず新しいstateを返す（既存stateを変更しない）
+
+  # コマンド: 判断して apply するだけ。保存しない
+  command Withdraw do |cmd|
+    raise InsufficientFunds if @balance < cmd.amount   # 拒否
+    apply MoneyWithdrawn[cmd.amount]                    # 複数なら apply e1, e2
+  end
+
+  # イベント: 状態が変わるのはここだけ
+  on(MoneyWithdrawn) { |event| @balance -= event.amount }
 end
+
+BankAccount.ref(id).call(Withdraw[100])  # => 保存後のバージョン
 ```
 
 ## テスト
@@ -212,19 +219,19 @@ end
 bundle exec rspec
 
 # 特定ファイル
-bundle exec rspec spec/rabes/persistent_actor_spec.rb
+bundle exec rspec spec/rabes/aggregate_spec.rb
 
 # 特定行
-bundle exec rspec spec/rabes/persistent_actor_spec.rb:42
+bundle exec rspec spec/rabes/aggregate_spec.rb:42
 ```
 
 ## 注意点
 
-- `handle` / `apply_event` / `initial_state` はシャードRactor内で実行される。メインRactorの状態（グローバル変数、非shareableな定数、`Rabes.system`）には触れないこと
-- `handle` の中でブロックすると、同じシャードの他のアクターも待たされる（切り替えはメッセージの合間だけで、処理中のメッセージは中断できない）
+- コマンド・イベントのハンドラと `initialize` はシャードRactor内で実行される。メインRactorの状態（グローバル変数、非shareableな定数、`Rabes.system`）には触れないこと
+- コマンドハンドラの中でブロックすると、同じシャードの他のアクターも待たされる（切り替えはメッセージの合間だけで、処理中のメッセージは中断できない）
 - ActorSystemは初回コマンドで起動する（fork後の各プロセスが自分のシャードを持つ）
 
 - Ruby 4.0+ が必要（Ractor::Port API）
 - PostgreSQL使用時は `pg` gem のみサポート（Ractor safe）
 - Actorの状態はイベントから再構築されるため、イベントは不変であること
-- `apply_event` の結果が変わる変更をしたら `snapshot_schema` を上げること（上げないと古い状態のスナップショットから復元される）
+- イベントハンドラの結果（状態の形）が変わる変更をしたら `snapshot_schema` を上げること（上げないと古い状態のスナップショットから復元される）

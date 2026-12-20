@@ -9,9 +9,22 @@ module Rabes
   # 期待したバージョンとストリームの実バージョンが食い違った（他のライターが先に書いた）
   class ConcurrencyError < Error; end
 
-  # handle / apply_event が例外を投げた。アクターのメモリ上の状態は破棄済みで、
-  # 次のコマンドでイベントから再構築される
+  # コマンドやイベントのハンドラが例外を投げた（Rejected 以外）。集約のメモリ上の状態は
+  # 破棄済みで、次のコマンドでイベントから再構築される
   class ActorCrashed < Error; end
+
+  # 集約がそのコマンドのハンドラを持っていない
+  class UnknownCommand < Error; end
+
+  # 集約がそのイベントのハンドラを持っていない
+  class UnknownEvent < Error; end
+
+  # 集約がコマンドを拒否した。業務上の理由で断るときは、これのサブクラスを
+  # コマンドハンドラで raise する。呼び出し側（Ref#call）にはそのまま上がる
+  #
+  #   class InsufficientFunds < Rabes::Rejected; end
+  #   raise InsufficientFunds, "balance is #{@balance}" if @balance < cmd.amount
+  class Rejected < Error; end
 
   # アクターのメールボックスが上限（mailbox_capacity）に達していて、メッセージを
   # 受け付けなかった。処理が追いついていないので、送り手は待つか諦める
@@ -59,7 +72,7 @@ module Rabes
     end
 
     # 何イベントごとにアクターの状態のスナップショットを保存するか（デフォルト100）。
-    # false で保存しない。クラスごとに PersistentActor.snapshot_every で上書きできる
+    # false で保存しない。クラスごとに Aggregate.snapshot_every で上書きできる
     attr_writer :snapshot_every
 
     def snapshot_every
@@ -162,7 +175,8 @@ require_relative "rabes/event_publisher"
 require_relative "rabes/supervisor"
 require_relative "rabes/shard"
 require_relative "rabes/actor_system"
-require_relative "rabes/persistent_actor"
+require_relative "rabes/aggregate"
+require_relative "rabes/ref"
 
 module Rabes
   module EventStore

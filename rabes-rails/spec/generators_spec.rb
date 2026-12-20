@@ -37,7 +37,7 @@ RSpec.describe "Rabes generators" do
     generate("rabes:aggregate", "bank_account")
 
     source = File.read(File.join(@destination, "app/aggregates/bank_account.rb"))
-    expect(source).to include("class BankAccount < Rabes::PersistentActor")
+    expect(source).to include("class BankAccount < Rabes::Aggregate")
     expect { RubyVM::InstructionSequence.compile(source) }.not_to raise_error
   end
 end

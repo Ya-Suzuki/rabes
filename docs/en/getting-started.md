@@ -31,16 +31,16 @@ gem "rabes-rails"
 
 ## Define an aggregate
 
-Subclass `Rabes::PersistentActor` and write three methods.
+Subclass `Rabes::Aggregate`. An aggregate receives a command, decides, and `apply`s the events that happened. It does not save anything: the shard saves the events, acting as the repository.
 
-| Method | Role |
+| What you write | Role |
 |---|---|
-| `initial_state` | The state before any event |
-| `handle(command, state)` | Decides what a command does. Returns `[:persist, event, ...]`, `[:reject, reason]` or `[:noop]` |
-| `apply_event(event, state)` | Applies an event and returns the new state (a pure function) |
+| `initialize` | The initial state (instance variables). Takes no arguments; `id` is available |
+| `command(CommandClass) { ... }` | Receives a command, decides, and calls `apply(event, ...)`. To refuse, raise a subclass of `Rabes::Rejected` |
+| `on(EventClass) { ... }` | Applies an event to the state. The only place where state changes |
 
 ```ruby
-class BankAccount < Rabes::PersistentActor
+class BankAccount < Rabes::Aggregate
   # Commands
   Deposit = Data.define(:amount)
   Withdraw = Data.define(:amount)
@@ -49,38 +49,30 @@ class BankAccount < Rabes::PersistentActor
   MoneyDeposited = Data.define(:amount)
   MoneyWithdrawn = Data.define(:amount)
 
-  def initial_state
-    { balance: 0 }
+  # Rejections
+  class InsufficientFunds < Rabes::Rejected; end
+
+  def initialize
+    @balance = 0
   end
 
-  def deposit(amount) = send_command_sync(Deposit[amount])
-  def withdraw(amount) = send_command_sync(Withdraw[amount])
-  def balance = state[:balance]
-
-  def handle(command, state)
-    case command
-    in Deposit(amount:)
-      [:persist, MoneyDeposited[amount]]
-    in Withdraw(amount:) if state[:balance] < amount
-      [:reject, :insufficient_funds]
-    in Withdraw(amount:)
-      [:persist, MoneyWithdrawn[amount]]
-    end
+  command Deposit do |cmd|
+    apply MoneyDeposited[cmd.amount]
   end
 
-  def apply_event(event, state)
-    case event
-    in MoneyDeposited(amount:)
-      state.merge(balance: state[:balance] + amount)
-    in MoneyWithdrawn(amount:)
-      state.merge(balance: state[:balance] - amount)
-    end
+  command Withdraw do |cmd|
+    raise InsufficientFunds, "balance is #{@balance}" if @balance < cmd.amount
+
+    apply MoneyWithdrawn[cmd.amount]
   end
+
+  on(MoneyDeposited) { |event| @balance += event.amount }
+  on(MoneyWithdrawn) { |event| @balance -= event.amount }
 end
 ```
 
 {: .important }
-Define commands and events with `Data.define`: they are immutable values that can be passed between Ractors. `handle` and `apply_event` run inside a shard Ractor, so touch nothing but their arguments (no globals, no Active Record).
+Define commands and events with `Data.define`: they are immutable values that can be passed between Ractors. Handlers run inside a shard Ractor, so touch nothing but the command or event and the aggregate's own state (no globals, no Active Record). Handler blocks cannot use local variables from outside the block either (you get an error when defining them); constants and methods are fine.
 
 ## Configure
 
@@ -108,22 +100,40 @@ Every other setting is optional.
 
 ## Use it
 
+From the outside you create a reference (`Rabes::Ref`) and send commands to it. You never touch the aggregate instance.
+
 ```ruby
-account = BankAccount.new("account-123")
-account.deposit(1000)  # => [:ok, #<data MoneyDeposited amount=1000>]
-account.withdraw(5000) # => [:rejected, :insufficient_funds]
-account.balance        # => 1000
+account = BankAccount.ref("account-123")
+account.call(BankAccount::Deposit[1000])  # => 1 (the version after saving)
+account.call(BankAccount::Withdraw[5000]) # raises BankAccount::InsufficientFunds
+account.tell(BankAccount::Deposit[10])    # => nil (just sends)
 ```
 
-`BankAccount.new` is a lightweight handle with no Ractor or thread of its own; create as many as you like. The state lives inside a shard Ractor and is rebuilt from events when it is not in memory.
+A ref only holds the class and the ID; create as many as you like. The aggregate instance lives inside a shard Ractor and is rebuilt from its snapshot and events when it is not in memory.
 
 | Call | Result or error |
 |---|---|
-| `send_command_sync` | `[:ok, event]` (`[:ok, [e1, e2]]` for several), `[:rejected, reason]` or `[:noop]` |
-| `send_command` | Does not wait for a reply (fire and forget) |
-| `handle` or `apply_event` raised | `Rabes::ActorCrashed` |
+| `call` | The stream version after saving (the current version if nothing was applied) |
+| `tell` | `nil` (does not wait for a reply) |
+| The aggregate refused | The `Rabes::Rejected` subclass raised by the command handler, as is |
+| A handler raised anything else | `Rabes::ActorCrashed` |
+| The aggregate has no handler for the command | `Rabes::UnknownCommand`, before sending |
 | The mailbox is full | `Rabes::MailboxFull` |
 | The shard is not running | `Rabes::ShardUnavailable` |
+
+`call` returns no data. Like CQRS commands, results are read from read models built from events. The returned version tells you whether a read model has caught up.
+
+## Test an aggregate
+
+An aggregate is a plain object, so you can test it without shards or a store: build it from past events (given), give it a command (when), and check the applied events (then).
+
+```ruby
+account = BankAccount.replay([BankAccount::MoneyDeposited[100]])
+account.handle(BankAccount::Withdraw[30])
+account.pending_events # => [BankAccount::MoneyWithdrawn[30]]
+```
+
+To check state in tests that go through the ActorSystem, `Rabes.system.peek(BankAccount, "account-123")` returns a copy of the aggregate. It is for tests and debugging, not for application reads.
 
 ## Subscribe to events
 

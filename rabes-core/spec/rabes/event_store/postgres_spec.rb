@@ -54,14 +54,14 @@ RSpec.describe "Rabes::EventStore::Postgres" do
 
     it "restores an actor from the snapshot" do
       system = Rabes::ActorSystem.new(event_store: store, shard_count: 1, snapshot_every: 3)
-      actor = Counter.new(id, system: system)
-      4.times { actor.increment(1) }
-      expect(store.snapshot(stream_id)).to eq([1, 3, { count: 3 }])
+      actor = Counter.ref(id, system: system)
+      4.times { actor.call(Counter::Increment[1]) }
+      expect(store.snapshot(stream_id)).to eq([1, 3, { :@count => 3 }])
 
-      store.save_snapshot(stream_id, 3, { count: 1000 })
-      actor.stop
+      store.save_snapshot(stream_id, 3, { :@count => 1000 })
+      system.passivate(Counter, id)
 
-      expect(actor.count).to eq(1001)
+      expect(system.peek(Counter, id).count).to eq(1001)
     ensure
       system&.stop
     end
@@ -75,9 +75,12 @@ RSpec.describe "Rabes::EventStore::Postgres" do
 
     results = systems.map do |system|
       Thread.new do
-        actor = LimitedCounter.new(id, system: system)
+        actor = LimitedCounter.ref(id, system: system)
         Array.new(limit) do
-          actor.increment(1).first
+          actor.call(LimitedCounter::Increment[1])
+          :ok
+        rescue LimitedCounter::LimitExceeded
+          :rejected
         rescue Rabes::ConcurrencyError
           :conflict
         end
@@ -88,7 +91,7 @@ RSpec.describe "Rabes::EventStore::Postgres" do
     expect(results.count(:ok)).to eq(store.stream_size(stream))
     expect(store.stream_size(stream)).to be <= limit
     expect(store.read_stream(stream).sum(&:amount)).to be <= limit
-    expect(LimitedCounter.new(id, system: systems.first).count).to eq(store.stream_size(stream))
+    expect(systems.first.peek(LimitedCounter, id).count).to eq(store.stream_size(stream))
   ensure
     systems&.each(&:stop)
   end

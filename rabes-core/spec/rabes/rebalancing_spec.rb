@@ -3,6 +3,7 @@
 require "timeout"
 require_relative "../../lib/rabes"
 require_relative "../support/test_actors"
+require_relative "../support/system_helpers"
 
 RSpec.describe "Rabes::ActorSystem rebalancing" do
   let(:event_store) { Rabes::EventStore::Memory.new }
@@ -14,7 +15,8 @@ RSpec.describe "Rabes::ActorSystem rebalancing" do
     event_store.close
   end
 
-  def counter(id) = Counter.new(id, system: system)
+  include SystemHelpers
+
   def stream(id) = "Counter-#{id}"
   def amounts(id) = event_store.read_stream(stream(id)).map(&:amount)
 
@@ -23,32 +25,25 @@ RSpec.describe "Rabes::ActorSystem rebalancing" do
     (1..).lazy.map { |i| "c#{i}" }.select { |id| system.home_index(stream(id)) == index }.first(count)
   end
 
-  def eventually(timeout: 5)
-    deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout
-    until yield
-      raise "condition not met within #{timeout}s" if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
-
-      sleep 0.01
-    end
-  end
+  def eventually(timeout: 5, &) = super
 
   describe "#migrate" do
     let(:id) { ids_on(0, 1).first }
     let(:blocker) { ids_on(0, 2).last }
 
     it "moves an actor to another shard and back" do
-      counter(id).increment(5)
+      counter(id).call(Counter::Increment[5])
 
       expect(system.migrate(stream(id), 1)).to be(true)
       expect(system.shard_index(stream(id))).to eq(1)
-      expect(counter(id).count).to eq(5)
-      expect(counter(id).increment(1)).to eq([:ok, Counter::Incremented[1]])
+      expect(count(id)).to eq(5)
+      expect(counter(id).call(Counter::Increment[1])).to eq(2)
       expect(system.stats).to include(migrations: 1, relocated: 1)
       expect(system.stats[:shards].map { |s| s[:active_count] }).to eq([0, 1])
 
       expect(system.migrate(stream(id), 0)).to be(true)
       expect(system.shard_index(stream(id))).to eq(0)
-      expect(counter(id).count).to eq(6)
+      expect(count(id)).to eq(6)
       expect(system.stats).to include(migrations: 2, relocated: 0)
     end
 
@@ -58,53 +53,53 @@ RSpec.describe "Rabes::ActorSystem rebalancing" do
     end
 
     it "hands the backlog over and keeps the message order" do
-      counter(blocker).sleep_async(0.2) # シャード0を塞ぎ、idのメッセージを溜める
-      (1..10).each { |i| counter(id).increment_async(i) }
+      counter(blocker).tell(Counter::Sleep[0.2]) # シャード0を塞ぎ、idのメッセージを溜める
+      (1..10).each { |i| counter(id).tell(Counter::Increment[i]) }
 
       system.migrate(stream(id), 1)
-      (11..15).each { |i| counter(id).increment_async(i) } # 引き継ぎが届くまでシャード1で保留される
+      (11..15).each { |i| counter(id).tell(Counter::Increment[i]) } # 引き継ぎが届くまでシャード1で保留される
 
-      expect(counter(id).count).to eq((1..15).sum)
+      expect(count(id)).to eq((1..15).sum)
       expect(amounts(id)).to eq((1..15).to_a)
       expect(system.stats[:shards][1]).to include(processed: 15)
     end
 
     it "answers a caller whose request was handed over" do
-      counter(blocker).sleep_async(0.2)
-      waiting = Thread.new { counter(id).increment(7) }
+      counter(blocker).tell(Counter::Sleep[0.2])
+      waiting = Thread.new { counter(id).call(Counter::Increment[7]) }
       sleep 0.05
 
       system.migrate(stream(id), 1)
 
-      expect(waiting.value).to eq([:ok, Counter::Incremented[7]])
+      expect(waiting.value).to eq(1)
     end
 
     it "does not strand the actor when the source shard crashes before handing over" do
-      counter(blocker).sleep_then_kill_shard_async(0.2)
+      counter(blocker).tell(Counter::SleepThenKillShard[0.2])
       sleep 0.05
       system.migrate(stream(id), 1)
 
-      result = Timeout.timeout(3) { counter(id).increment(1) }
+      result = Timeout.timeout(3) { counter(id).call(Counter::Increment[1]) }
 
-      expect(result).to eq([:ok, Counter::Incremented[1]])
+      expect(result).to eq(1)
     end
 
     it "wakes handed-over callers when the target shard has crashed" do
       target_blocker = ids_on(1, 1).first
       # 時系列: 0.1s migrate → 0.25s 移動先が落ちる → 0.5s 移動元が手放す
-      counter(target_blocker).sleep_then_kill_shard_async(0.25)
-      counter(blocker).sleep_async(0.5)
+      counter(target_blocker).tell(Counter::SleepThenKillShard[0.25])
+      counter(blocker).tell(Counter::Sleep[0.5])
       sleep 0.05
       waiting = Thread.new do
         Thread.current.report_on_exception = false
-        counter(id).increment(7)
+        counter(id).call(Counter::Increment[7])
       end
       sleep 0.05
 
       system.migrate(stream(id), 1) # シャード0が手放す頃には、移動先のRactorはもう居ない
 
       expect { Timeout.timeout(3) { waiting.value } }.to raise_error(Rabes::ShardUnavailable)
-      expect(counter(id).increment(1)).to eq([:ok, Counter::Incremented[1]]) # 再起動後のシャード1で動く
+      expect(counter(id).call(Counter::Increment[1])).to eq(1) # 再起動後のシャード1で動く
     end
   end
 
@@ -113,7 +108,7 @@ RSpec.describe "Rabes::ActorSystem rebalancing" do
 
     it "moves backlogged actors from a busy shard to an idle one" do
       ids = ids_on(0, 8)
-      ids.each { |id| (1..15).each { |i| counter(id).slow_increment_async(i, 0.01) } }
+      ids.each { |id| (1..15).each { |i| counter(id).tell(Counter::SlowIncrement[i, 0.01]) } }
 
       eventually { ids.all? { |id| event_store.stream_size(stream(id)) == 15 } }
 
@@ -126,7 +121,7 @@ RSpec.describe "Rabes::ActorSystem rebalancing" do
     it "finishes sooner than a single shard could" do
       ids = ids_on(0, 8)
       started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-      ids.each { |id| 15.times { counter(id).slow_increment_async(1, 0.01) } }
+      ids.each { |id| 15.times { counter(id).tell(Counter::SlowIncrement[1, 0.01]) } }
       eventually { ids.all? { |id| event_store.stream_size(stream(id)) == 15 } }
       elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
 
@@ -135,7 +130,7 @@ RSpec.describe "Rabes::ActorSystem rebalancing" do
 
     it "does not move actors when the backlog is too short to be worth it" do
       ids = ids_on(0, 8)
-      ids.each { |id| counter(id).increment_async } # すぐ終わる処理が1件ずつ
+      ids.each { |id| counter(id).tell(Counter::Increment[1]) } # すぐ終わる処理が1件ずつ
 
       eventually { ids.all? { |id| event_store.stream_size(stream(id)) == 1 } }
       sleep 0.1
@@ -145,7 +140,7 @@ RSpec.describe "Rabes::ActorSystem rebalancing" do
 
     it "leaves a single hot actor where it is" do
       id = ids_on(0, 1).first
-      (1..30).each { |i| counter(id).slow_increment_async(i, 0.005) }
+      (1..30).each { |i| counter(id).tell(Counter::SlowIncrement[i, 0.005]) }
 
       eventually { event_store.stream_size(stream(id)) == 30 }
 

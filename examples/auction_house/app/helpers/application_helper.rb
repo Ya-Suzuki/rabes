@@ -40,11 +40,9 @@ module ApplicationHelper
     end
   end
 
-  def state_status_label(state)
-    case state
-    in { status: :open } then "受付中"
-    in { status: :closed, winner: nil } then "不成立"
-    in { status: :closed } then "落札"
-    end
+  def status_label(auction)
+    return "受付中" if auction.status == :open
+
+    auction.winner ? "落札" : "不成立"
   end
 end

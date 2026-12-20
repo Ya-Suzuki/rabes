@@ -3,8 +3,8 @@ require "test_helper"
 class ProjectionsTest < ActiveSupport::TestCase
   test "書き込まれたイベントが読みモデルに反映される" do
     auction = new_auction(title: "皿", starting_price: 1000, buyout_price: 5000)
-    auction.bid("bob", 1000)
-    auction.bid("carol", 9000) # 即決
+    bid(auction, "bob", 1000)
+    bid(auction, "carol", 9000) # 即決
 
     Projections.wait_until_caught_up
 
@@ -18,7 +18,7 @@ class ProjectionsTest < ActiveSupport::TestCase
 
   test "同じイベントが2回届いても、2回は反映しない" do
     auction = new_auction
-    auction.bid("bob", 1000)
+    bid(auction, "bob", 1000)
     Projections.wait_until_caught_up
 
     Projections.apply(Auction::BidPlaced["bob", 1000], { stream_id: auction.stream_id, actor_id: auction.id, version: 2 })
@@ -39,8 +39,8 @@ class ProjectionsTest < ActiveSupport::TestCase
     refute Projections.caught_up?
 
     # 次のイベント（v4）が届いた時点で、v2・v3 も埋まる
-    auction.stop # キャッシュを捨てて、直接書いた分を読み直させる
-    auction.bid("dave", 1200)
+    Rabes.system.passivate(Auction, auction.id) # キャッシュを捨てて、直接書いた分を読み直させる
+    bid(auction, "dave", 1200)
     Projections.wait_until_caught_up
 
     assert_equal %w[bob carol dave], Bid.order(:version).pluck(:bidder)
@@ -49,8 +49,8 @@ class ProjectionsTest < ActiveSupport::TestCase
 
   test "読みモデルは消してもイベントから作り直せる" do
     auction = new_auction(seller: "alice")
-    auction.bid("bob", 1000)
-    auction.close("alice")
+    bid(auction, "bob", 1000)
+    close(auction, "alice")
     Projections.wait_until_caught_up
     expected = AuctionListing.find_by!(auction_id: auction.id).attributes.except("id")
 

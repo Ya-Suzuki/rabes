@@ -1,34 +1,25 @@
 # frozen_string_literal: true
 
-class <%= class_name %> < Rabes::PersistentActor
+# Send commands through a ref:
+#   <%= class_name %>.ref(id).call(<%= class_name %>::DoSomething[param])  # => new stream version
+class <%= class_name %> < Rabes::Aggregate
   # Commands
   # DoSomething = Data.define(:param)
 
   # Events
   # SomethingDone = Data.define(:param)
 
-  def initial_state
-    {}
+  # Rejections (raised from a command handler, re-raised to the caller)
+  # class NotAllowed < Rabes::Rejected; end
+
+  def initialize
+    # Initial state. It changes only in the event handlers below.
   end
 
-  def handle(command, state)
-    # case command
-    # in DoSomething(param:)
-    #   [:persist, SomethingDone[param]]
-    # end
-    [:noop]
-  end
-
-  def apply_event(event, state)
-    # case event
-    # in SomethingDone(param:)
-    #   state.merge(key: param)
-    # end
-    state
-  end
-
-  # Public interface
-  # def do_something(param)
-  #   send_command_sync(DoSomething[param])
+  # command DoSomething do |cmd|
+  #   raise NotAllowed if ...
+  #   apply SomethingDone[cmd.param]
   # end
+
+  # on(SomethingDone) { |event| @param = event.param }
 end

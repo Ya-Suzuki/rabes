@@ -31,16 +31,16 @@ gem "rabes-rails"
 
 ## 集約を定義する
 
-`Rabes::PersistentActor` を継承し、3つのメソッドを書きます。
+`Rabes::Aggregate` を継承します。集約はコマンドを受け取って判断し、起きたことをイベントとして `apply` するだけで、保存はしません。保存はシャードがリポジトリとして行います。
 
-| メソッド | 役割 |
+| 書くもの | 役割 |
 |---|---|
-| `initial_state` | イベントが1つも無いときの状態 |
-| `handle(command, state)` | コマンドを受け取り、何をするか決める。`[:persist, event, ...]` / `[:reject, reason]` / `[:noop]` を返す |
-| `apply_event(event, state)` | イベントを状態に適用して、新しい状態を返す（純粋関数） |
+| `initialize` | 状態（インスタンス変数）の初期値。引数は取らない。`id` は使える |
+| `command(コマンドのクラス) { ... }` | コマンドを受け取って判断し、`apply(event, ...)` する。断るときは `Rabes::Rejected` のサブクラスを raise する |
+| `on(イベントのクラス) { ... }` | イベントを状態に当てはめる。状態が変わるのはここだけ |
 
 ```ruby
-class BankAccount < Rabes::PersistentActor
+class BankAccount < Rabes::Aggregate
   # Commands
   Deposit = Data.define(:amount)
   Withdraw = Data.define(:amount)
@@ -49,38 +49,30 @@ class BankAccount < Rabes::PersistentActor
   MoneyDeposited = Data.define(:amount)
   MoneyWithdrawn = Data.define(:amount)
 
-  def initial_state
-    { balance: 0 }
+  # 拒否
+  class InsufficientFunds < Rabes::Rejected; end
+
+  def initialize
+    @balance = 0
   end
 
-  def deposit(amount) = send_command_sync(Deposit[amount])
-  def withdraw(amount) = send_command_sync(Withdraw[amount])
-  def balance = state[:balance]
-
-  def handle(command, state)
-    case command
-    in Deposit(amount:)
-      [:persist, MoneyDeposited[amount]]
-    in Withdraw(amount:) if state[:balance] < amount
-      [:reject, :insufficient_funds]
-    in Withdraw(amount:)
-      [:persist, MoneyWithdrawn[amount]]
-    end
+  command Deposit do |cmd|
+    apply MoneyDeposited[cmd.amount]
   end
 
-  def apply_event(event, state)
-    case event
-    in MoneyDeposited(amount:)
-      state.merge(balance: state[:balance] + amount)
-    in MoneyWithdrawn(amount:)
-      state.merge(balance: state[:balance] - amount)
-    end
+  command Withdraw do |cmd|
+    raise InsufficientFunds, "残高は #{@balance}" if @balance < cmd.amount
+
+    apply MoneyWithdrawn[cmd.amount]
   end
+
+  on(MoneyDeposited) { |event| @balance += event.amount }
+  on(MoneyWithdrawn) { |event| @balance -= event.amount }
 end
 ```
 
 {: .important }
-コマンドとイベントは `Data.define` で定義します。Ractor の間で受け渡しできる不変のオブジェクトだからです。`handle` / `apply_event` はシャード Ractor の中で実行されるので、引数以外（グローバル変数、ActiveRecord など）には触れないでください。
+コマンドとイベントは `Data.define` で定義します。Ractor の間で受け渡しできる不変のオブジェクトだからです。ハンドラはシャード Ractor の中で実行されるので、コマンド・イベントと集約自身の状態以外（グローバル変数、ActiveRecord など）には触れないでください。ブロックの外側のローカル変数も使えません（定義したときにエラーになります）。定数やメソッドは使えます。
 
 ## 設定する
 
@@ -108,22 +100,40 @@ end
 
 ## 使う
 
+外からは参照（`Rabes::Ref`）を作り、コマンドを送るだけです。集約のインスタンスには触れません。
+
 ```ruby
-account = BankAccount.new("account-123")
-account.deposit(1000)  # => [:ok, #<data MoneyDeposited amount=1000>]
-account.withdraw(5000) # => [:rejected, :insufficient_funds]
-account.balance        # => 1000
+account = BankAccount.ref("account-123")
+account.call(BankAccount::Deposit[1000])  # => 1（保存後のバージョン）
+account.call(BankAccount::Withdraw[5000]) # BankAccount::InsufficientFunds が raise される
+account.tell(BankAccount::Deposit[10])    # => nil（送るだけ）
 ```
 
-`BankAccount.new` は Ractor もスレッドも持たない軽いハンドルで、何度作っても構いません。状態はシャード Ractor の中にあり、メモリに無ければイベントから復元されます。
+`ref` はクラスと ID を持つだけの軽いオブジェクトで、何度作っても構いません。集約のインスタンスはシャード Ractor の中にあり、メモリに無ければスナップショットとイベントから作られます。
 
 | 呼び出し | 戻り値・例外 |
 |---|---|
-| `send_command_sync` | `[:ok, event]`（複数なら `[:ok, [e1, e2]]`）/ `[:rejected, reason]` / `[:noop]` |
-| `send_command` | 返信を待たない（fire & forget） |
-| `handle` / `apply_event` が例外を投げた | `Rabes::ActorCrashed` |
+| `call` | 保存後のストリームのバージョン（イベントが無ければ今のバージョン） |
+| `tell` | `nil`（返信を待たない） |
+| 集約が断った | コマンドハンドラが raise した `Rabes::Rejected` のサブクラスがそのまま上がる |
+| ハンドラがそれ以外の例外を投げた | `Rabes::ActorCrashed` |
+| 集約が知らないコマンド | 送る前に `Rabes::UnknownCommand` |
 | メールボックスが満杯 | `Rabes::MailboxFull` |
 | シャードが止まっている | `Rabes::ShardUnavailable` |
+
+`call` はデータを返しません。CQRS のコマンドと同じで、結果の読み出しはイベントから作る読みモデルで行います。返ってくるバージョンは、読みモデルがそこまで追いついたかを確かめるのに使えます。
+
+## 集約をテストする
+
+集約はただのオブジェクトなので、シャードもストアも使わずにテストできます。過去のイベントから集約を作り（given）、コマンドを渡して（when）、apply されたイベントを確かめます（then）。
+
+```ruby
+account = BankAccount.replay([BankAccount::MoneyDeposited[100]])
+account.handle(BankAccount::Withdraw[30])
+account.pending_events # => [BankAccount::MoneyWithdrawn[30]]
+```
+
+ActorSystem を通したテストで状態を確かめたいときは、`Rabes.system.peek(BankAccount, "account-123")` で集約のコピーを取り出せます。テストとデバッグのためのもので、アプリケーションの読み出しには使いません。
 
 ## イベントを購読する
 

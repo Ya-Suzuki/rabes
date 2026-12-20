@@ -24,10 +24,14 @@ module ActiveSupport
       Projections.wait_until_caught_up
     end
 
+    # 出品済みの Auction への参照を返す
     def new_auction(title: "テスト品", seller: "seller", starting_price: 1000, buyout_price: nil)
-      Auction.new(SecureRandom.alphanumeric(8).downcase).tap do |auction|
-        auction.open(title:, seller:, starting_price:, buyout_price:)
+      Auction.ref(SecureRandom.alphanumeric(8).downcase).tap do |auction|
+        auction.call(Auction::Open[title, seller, starting_price, buyout_price])
       end
     end
+
+    def bid(auction, bidder, amount) = auction.call(Auction::PlaceBid[bidder, amount])
+    def close(auction, requested_by) = auction.call(Auction::Close[requested_by])
   end
 end

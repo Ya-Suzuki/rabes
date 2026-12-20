@@ -10,7 +10,7 @@ permalink: /en/concepts/
 How Rabes works inside. [Get started](../getting-started.html) is enough to use it; these pages help when you reason about performance or failures.
 
 ```
- BankAccount.new(id)          handle (no Ractor)
+ BankAccount.ref(id)          ref (no Ractor)
         │ command
         ▼
 ┌──────────────────────────────────────────────┐
@@ -21,7 +21,7 @@ How Rabes works inside. [Get started](../getting-started.html) is enough to use 
 │ Shard (Ractor) │     │ Shard (Ractor) │  … one per core (watched by Supervisor)
 │ per-actor      │     │                │
 │ mailboxes and  │     │                │
-│ state          │     │                │
+│ aggregates     │     │                │
 │ Journal        │     │ Journal        │
 └───┬────────┬───┘     └───┬────────┬───┘
     │        │ append(expected_version)

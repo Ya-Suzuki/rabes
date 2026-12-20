@@ -10,23 +10,21 @@ end
 
 puts "=== Passivation Demo ==="
 
-account1 = BankAccount.new("account-1")
-account1.deposit(1000)
-account2 = BankAccount.new("account-2")
-account2.deposit(2000)
+BankAccount.ref("account-1").call(BankAccount::Deposit[1000])
+BankAccount.ref("account-2").call(BankAccount::Deposit[2000])
 
 puts "Active actors: #{Rabes.system.stats[:active_count]}"
 
-puts "\nWaiting 1.5 seconds, then touching account-1..."
+puts "\nWaiting 1.5 seconds, then sending a command to account-1..."
 sleep 1.5
-puts "account-1 balance: #{account1.balance}"
+BankAccount.ref("account-1").call(BankAccount::Deposit[1])
 
 puts "\nWaiting 1.5 more seconds (account-2 should passivate)..."
 sleep 1.5
 puts "Active actors: #{Rabes.system.stats[:active_count]}"
 
 puts "\nUsing account-2 again (rehydrated from events)..."
-puts "account-2 balance: #{account2.balance}"
+puts "account-2 balance (peek): #{Rabes.system.peek(BankAccount, 'account-2').balance}"
 puts "Active actors: #{Rabes.system.stats[:active_count]}"
 
 Rabes.shutdown

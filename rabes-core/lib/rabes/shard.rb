@@ -4,7 +4,7 @@ module Rabes
   # 1つのRactorの中で多数のアクターを動かす実行単位。
   #
   # アクターはRactorではなく、このシャードが持つHashの1エントリ
-  # （behavior + state + version）でしかない。同じstream_idは必ず同じシャードに
+  # （集約のインスタンス + version）でしかない。同じstream_idは必ず同じシャードに
   # 届き、シャードは1メッセージずつ処理するので、アクターごとの直列性が保たれる。
   #
   # メールボックスはアクターごとに持つ。シャードは届いたメッセージをまず宛先の
@@ -16,7 +16,7 @@ module Rabes
   #
   #   アクター宛て（メールボックスに入り、アクターごとに到着順で処理される）
   #   [:command, actor_class, id, stream_id, command, reply_port | nil]
-  #   [:get_state, actor_class, id, stream_id, reply_port]
+  #   [:peek, actor_class, id, stream_id, reply_port]   テスト・デバッグ用: 集約のコピーを返す
   #   [:passivate, stream_id, reply_port | nil]
   #
   #   シャード宛て（すぐ処理される）
@@ -29,9 +29,12 @@ module Rabes
   #   [:release, stream_id, target_ractor] 手放す。未処理のメッセージを target に渡す
   #   [:adopt, stream_id, backlog]         引き継ぐ。backlog → 保留分の順に処理を再開
   #   [:stop]              溜まっているメッセージを処理し終えてから止まる
+  #
+  # シャードは集約のリポジトリでもある。コマンドを渡された集約は apply でイベントを
+  # 溜めるだけで、シャードがそれを取り出して楽観ロックつきで追記し、成功したら確定する。
   class Shard
     # snapshot_at: 保存済みの最新スナップショットのversion（無ければ0）
-    Entry = Struct.new(:behavior, :state, :version, :last_active, :snapshot_at)
+    Entry = Struct.new(:aggregate, :version, :last_active, :snapshot_at)
 
     # リバランスの判断材料として報告するアクター数の上限
     LOAD_SAMPLE = 64
@@ -45,12 +48,12 @@ module Rabes
     # 楽観ロック競合時に、状態を読み直してコマンドをやり直す回数
     MAX_CONFLICT_RETRIES = 3
 
-    # behaviorの例外でアクター1つだけを落とす範囲。これ以外（Exception直下など）は
+    # 集約のハンドラの例外でアクター1つだけを落とす範囲。これ以外（Exception直下など）は
     # シャードRactorごと落ち、Supervisorが再起動する
     ACTOR_ERRORS = [StandardError, ScriptError].freeze
 
-    # handle の中から他のアクターへ送るメッセージを、コマンドの処理が済むまで預かる。
-    # シャードRactor内では PersistentActor のハンドルがこれを送信先として使う
+    # コマンドハンドラの中から他のアクターへ送るメッセージを、コマンドの処理が済むまで
+    # 預かる。シャードRactor内では Ref がこれを送信先として使う
     class Outbox
       def open
         @messages = []
@@ -63,7 +66,7 @@ module Rabes
       end
 
       def tell(actor_class, id, command)
-        raise Error, "an actor can send messages only from handle" unless @messages
+        raise Error, "an aggregate can send messages only from a command handler" unless @messages
 
         @messages << [:tell, actor_class, id, command]
         nil
@@ -71,9 +74,9 @@ module Rabes
 
       # 返信を待つとシャードごと止まり、相手が同じシャードならデッドロックする
       def ask(*)
-        raise Error, "an actor cannot wait for another actor (use send_command, not send_command_sync)"
+        raise Error, "an aggregate cannot wait for another aggregate (use Ref#tell, not Ref#call)"
       end
-      alias state_of ask
+      alias peek ask
       alias passivate ask
     end
 
@@ -136,7 +139,7 @@ module Rabes
     # メッセージをアクターのメールボックスに入れる。シャード宛てはその場で処理する
     def dispatch(message)
       case message
-      in [:command | :get_state, _, _, stream_id, *]
+      in [:command | :peek, _, _, stream_id, *]
         accept(stream_id, message)
       in [:passivate, stream_id, _]
         accept(stream_id, message)
@@ -227,8 +230,8 @@ module Rabes
         case message
         in [:command, actor_class, id, _, command, reply]
           on_command(actor_class, id, stream_id, command, reply)
-        in [:get_state, actor_class, id, _, reply]
-          on_get_state(actor_class, id, stream_id, reply)
+        in [:peek, actor_class, id, _, reply]
+          on_peek(actor_class, id, stream_id, reply)
         in [:passivate, _, reply]
           @actors.delete(stream_id)
           respond(reply, :ok)
@@ -251,25 +254,23 @@ module Rabes
         entry = activate(actor_class, id, stream_id)
 
         @outbox.open
-        result = entry.behavior.handle(command, entry.state)
+        begin
+          entry.aggregate.handle(command)
+        rescue Rejected => e
+          return reject(entry, stream_id, e, reply)
+        end
         outgoing = @outbox.close
 
-        case result
-        in [:persist, *events] unless events.empty?
-          persist(entry, id, stream_id, events)
-          respond(reply, [:ok, events.size == 1 ? events.first : events])
-        in [:reject, reason]
-          respond(reply, [:rejected, reason])
-        in [:noop]
-          respond(reply, [:noop])
-        end
+        events = entry.aggregate.__send__(:take_pending_events)
+        persist(entry, id, stream_id, events) unless events.empty?
+        respond(reply, [:ok, entry.version])
 
         # 他のアクター宛ては、永続化まで成功してから送る。競合でやり直した回や
         # クラッシュした回の分は送られない
         outgoing.each { |message| @router.send(message) }
         @processed += 1
       rescue ConcurrencyError => e
-        # 他のライター（別プロセスなど）が先に書いた。キャッシュした状態を捨て、
+        # 他のライター（別プロセスなど）が先に書いた。apply 済みの集約を捨て、
         # 最新のイベントから作り直してコマンドを判定し直す
         @actors.delete(stream_id)
         retry if (attempts += 1) <= MAX_CONFLICT_RETRIES
@@ -281,16 +282,35 @@ module Rabes
       end
     end
 
-    def on_get_state(actor_class, id, stream_id, reply)
-      respond(reply, [:ok, activate(actor_class, id, stream_id).state])
+    # 集約がコマンドを断った。送るはずだったメッセージは捨てる。apply した後に断った
+    # 場合は状態が変わっているので、集約を捨ててイベントから作り直す
+    def reject(entry, stream_id, error, reply)
+      @actors.delete(stream_id) unless entry.aggregate.__send__(:take_pending_events).empty?
+      @processed += 1
+      return unless reply
+
+      begin
+        reply.send([:rejected, error])
+      rescue Ractor::ClosedError
+        nil
+      rescue StandardError
+        # 例外オブジェクトをRactorの外へ渡せなかった（Procを持っているなど）
+        respond(reply, [:rejected_as, error.class.name, error.message])
+      end
+    end
+
+    # 集約のコピーを返す（テスト・デバッグ用）。Port#send はコピーを送るので、
+    # シャードの中の集約には触れられない
+    def on_peek(actor_class, id, stream_id, reply)
+      respond(reply, [:ok, activate(actor_class, id, stream_id).aggregate])
     rescue *ACTOR_ERRORS => e
       crash(stream_id, e, reply)
     end
 
+    # 集約が apply したイベントを追記する。集約の状態はもうイベントを反映しているので、
+    # 成功したらバージョンを進めるだけ
     def persist(entry, id, stream_id, events)
       version = @journal.append(stream_id, entry.version, events)
-
-      entry.state = events.reduce(entry.state) { |state, event| entry.behavior.apply_event(event, state) }
       entry.version = version
 
       events.each_with_index do |event, i|
@@ -303,11 +323,12 @@ module Rabes
 
     # 前回のスナップショットから interval 件以上イベントが増えていたら、今の状態を保存する
     def save_snapshot(entry, stream_id)
-      actor_class = entry.behavior.class
+      actor_class = entry.aggregate.class
       interval = actor_class.snapshot_interval(@snapshot_every)
       return unless interval && entry.version - entry.snapshot_at >= interval
 
-      @journal.save_snapshot(stream_id, actor_class.snapshot_schema_version, entry.version, entry.state)
+      @journal.save_snapshot(stream_id, actor_class.snapshot_schema_version, entry.version,
+                             entry.aggregate.__send__(:snapshot_state))
       entry.snapshot_at = entry.version
     rescue StandardError => e
       # スナップショットは復元を速くするためだけのもの。保存に失敗しても処理は続ける
@@ -321,13 +342,12 @@ module Rabes
 
       unless entry
         started = now
-        behavior = actor_class.behavior(id)
         # スナップショットを使わないクラスは schema を渡さず、全イベントを読む
         schema = actor_class.snapshot_schema_version if actor_class.snapshot_interval(@snapshot_every)
         snapshot_at, state, events = @journal.recover(stream_id, schema)
-        state = behavior.initial_state if snapshot_at.zero?
-        state = events.reduce(state) { |s, event| behavior.apply_event(event, s) }
-        entry = Entry.new(behavior, state, snapshot_at + events.size, nil, snapshot_at)
+        aggregate = snapshot_at.zero? ? actor_class.build(id) : actor_class.restore(id, state)
+        events.each { |event| aggregate.__send__(:replay_event, event) }
+        entry = Entry.new(aggregate, snapshot_at + events.size, nil, snapshot_at)
         @activation_time = smooth(@activation_time, now - started)
 
         @actors.shift while @actors.size >= @max_actors

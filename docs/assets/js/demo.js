@@ -116,7 +116,7 @@ function render(jump) {
   const value = x => x.kind === 'auction' ? x.price : x.balance, prev = n > 1 ? stateAt(st, n - 1) : null;
   const dv = prev && value(prev) !== undefined ? value(s) - value(prev) : 0, dEl = $('ttDelta');
   dEl.textContent = dv ? (dv > 0 ? '+' : '−') + fmt(Math.abs(dv)) : ''; dEl.className = 'delta ' + (dv > 0 ? 'up' : 'down');
-  $('ttFold').innerHTML = `apply_event <em>× ${n}</em>`;
+  $('ttFold').innerHTML = `replay <em>× ${n}</em>`;
   $('ttEv').innerHTML = `<span>v${n}</span>${show(st.events[n - 1])}`;
   track.classList.toggle('dense', len > track.clientWidth / 22);
   while (nodes.length < len) { const d = document.createElement('i'); d.className = 'node'; track.append(d); nodes.push(d); }

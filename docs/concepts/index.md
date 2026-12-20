@@ -10,7 +10,7 @@ permalink: /concepts/
 Rabes の内部がどう動いているかの説明です。使うだけなら [はじめに](../getting-started.html) で足りますが、性能や障害時の挙動を考えるときに役立ちます。
 
 ```
- BankAccount.new(id)          ハンドル（Ractorなし）
+ BankAccount.ref(id)          参照（Ractorなし）
         │ command
         ▼
 ┌──────────────────────────────────────────────┐
@@ -21,7 +21,7 @@ Rabes の内部がどう動いているかの説明です。使うだけなら [
 │ Shard (Ractor) │     │ Shard (Ractor) │  … コア数ぶん（Supervisorが監視）
 │ アクターごとの   │     │                │
 │ メールボックスと │     │                │
-│ 状態           │     │                │
+│ 集約           │     │                │
 │ Journal        │     │ Journal        │
 └───┬────────┬───┘     └───┬────────┬───┘
     │        │ append(expected_version)

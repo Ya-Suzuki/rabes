@@ -61,7 +61,7 @@ Rabes.subscribe_all { |event, metadata| Projections.apply(event, metadata) }
 ## 気をつけること
 
 {: .warning }
-`handle` / `apply_event` はシャード Ractor の中で動きます。ActiveRecord やグローバルな状態には触れず、引数だけを使ってください。
+集約のハンドラはシャード Ractor の中で動きます。ActiveRecord やグローバルな状態には触れず、コマンド・イベントと集約自身の状態だけを使ってください。
 
 - **集約は `app/aggregates/` に置く**: コマンドとイベントはクラスの中で `Data.define` する
 - **読みモデルの反映を待つときはクエリキャッシュに注意する**: リクエストやテストの中では、同じ SQL の結果がキャッシュされ、いつまでも変わらないように見えます。`ActiveRecord::Base.uncached { ... }` の中で確かめてください

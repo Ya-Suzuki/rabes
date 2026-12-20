@@ -33,9 +33,9 @@ An actor in memory is not a single-writer guarantee; it is a cached state plus i
 As events pile up, replaying all of them on every recovery gets slow. Rabes saves the state every `snapshot_every` events (100 by default) and replays only the events after the latest snapshot. Recovering a 10,000-event stream from PostgreSQL went from about 28 ms to 0.3 ms.
 
 ```ruby
-class Ledger < Rabes::PersistentActor
+class Ledger < Rabes::Aggregate
   snapshot_every 500    # a different interval for this class (nil disables)
-  snapshot_schema 2     # bump when the state shape or apply_event changes
+  snapshot_schema 2     # bump when the state shape or an event handler changes
 end
 ```
 
@@ -45,12 +45,12 @@ end
 - PostgreSQL stores them in `rabes_snapshots` with Marshal, so state must be marshalable
 
 {: .warning }
-Bump `snapshot_schema` whenever a change alters what `apply_event` produces. Otherwise actors recover from state built with the old meaning.
+Bump `snapshot_schema` whenever a change alters what an event handler produces. Otherwise actors recover from state built with the old meaning.
 
 ## Passivation
 
 An actor is released from memory after `passivate_after` idle seconds, or when its shard holds more than `max_actors_per_shard`. The next command rebuilds it from the snapshot and events.
 
 ```ruby
-account.stop # release it now
+Rabes.system.passivate(BankAccount, "account-123") # release it now
 ```

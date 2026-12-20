@@ -2,6 +2,7 @@
 
 require_relative "../../lib/rabes"
 require_relative "../support/test_actors"
+require_relative "../support/system_helpers"
 
 RSpec.describe Rabes::ActorSystem do
   let(:event_store) { Rabes::EventStore::Memory.new }
@@ -13,28 +14,19 @@ RSpec.describe Rabes::ActorSystem do
     event_store.close
   end
 
-  def counter(id) = Counter.new(id, system: system)
-
-  def eventually(timeout: 3)
-    deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout
-    until yield
-      raise "condition not met within #{timeout}s" if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
-
-      sleep 0.01
-    end
-  end
+  include SystemHelpers
 
   describe "lightweight actors" do
     it "hosts many actors on a fixed number of Ractors" do
       system # 起動しておく
       ractors_before = Ractor.count
 
-      1_000.times { |i| counter("c-#{i}").increment(i) }
+      1_000.times { |i| counter("c-#{i}").call(Counter::Increment[i]) }
 
       expect(Ractor.count).to eq(ractors_before)
       expect(system.stats[:active_count]).to eq(1_000)
       expect(system.stats[:shards].map { |s| s[:active_count] }).to all(be > 0)
-      expect(counter("c-42").count).to eq(42)
+      expect(count("c-42")).to eq(42)
     end
 
     it "always routes a stream to the same shard" do
@@ -46,28 +38,82 @@ RSpec.describe Rabes::ActorSystem do
   end
 
   describe "commands" do
-    it "returns the persisted event" do
-      expect(counter("a").increment(5)).to eq([:ok, Counter::Incremented[5]])
+    it "persists the applied events and returns the new version" do
+      expect(counter("a").call(Counter::Increment[5])).to eq(1)
+      expect(counter("a").call(Counter::Increment[2])).to eq(2)
+      expect(event_store.read_stream("Counter-a")).to eq([Counter::Incremented[5], Counter::Incremented[2]])
+      expect(count("a")).to eq(7)
     end
 
     it "persists several events from one command atomically" do
-      result = counter("a").increment_twice(3)
-
-      expect(result).to eq([:ok, [Counter::Incremented[3], Counter::Incremented[3]]])
-      expect(counter("a").count).to eq(6)
+      expect(counter("a").call(Counter::IncrementTwice[3])).to eq(2)
+      expect(count("a")).to eq(6)
       expect(event_store.stream_size("Counter-a")).to eq(2)
     end
 
-    it "returns noop without persisting" do
-      expect(counter("a").increment(0)).to eq([:noop])
+    it "returns the current version when nothing is applied" do
+      counter("a").call(Counter::Increment[1])
+
+      expect(counter("a").call(Counter::Increment[0])).to eq(1)
+      expect(event_store.stream_size("Counter-a")).to eq(1)
+    end
+
+    it "returns nothing for tell" do
+      expect(counter("a").tell(Counter::Increment[1])).to be_nil
+    end
+
+    it "refuses an unknown command before sending it" do
+      expect { counter("a").call(LimitedCounter::Increment[1]) }
+        .to raise_error(Rabes::UnknownCommand, /Counter does not handle LimitedCounter::Increment/)
+    end
+
+    it "crashes the actor when it applies an event it has no handler for" do
+      expect { counter("a").call(Counter::ApplyUnknown[]) }
+        .to raise_error(Rabes::ActorCrashed, /UnknownEvent: Counter has no handler for Counter::Unhandled/)
       expect(event_store.stream_size("Counter-a")).to eq(0)
+    end
+  end
+
+  describe "rejection" do
+    let(:system) { described_class.new(event_store: event_store, shard_count: 1) }
+
+    it "raises the aggregate's own error to the caller" do
+      counter("a").call(Counter::Increment[3])
+      actor = LimitedCounter.ref("a", system: system)
+      actor.call(LimitedCounter::Increment[8])
+
+      expect { actor.call(LimitedCounter::Increment[5]) }
+        .to raise_error(LimitedCounter::LimitExceeded, "8 + 5 > 10")
+      expect(event_store.stream_size("LimitedCounter-a")).to eq(1)
+      expect(system.stats[:shards].first).to include(crashes: 0, active_count: 2)
+    end
+
+    it "discards the events applied before the rejection" do
+      counter("a").call(Counter::Increment[1])
+
+      expect { counter("a").call(Counter::IncrementThenReject[5]) }.to raise_error(Counter::Refused)
+      expect(event_store.stream_size("Counter-a")).to eq(1)
+      expect(count("a")).to eq(1) # apply で変わった状態は捨てて、イベントから作り直す
+    end
+
+    it "falls back to a plain Rejected when the error cannot leave the shard" do
+      expect { counter("a").call(Counter::RejectUnsendable[]) }
+        .to raise_error(Rabes::Rejected, "Counter::UnsendableRefusal: cannot be copied")
+    end
+
+    it "does not send messages from a rejected command" do
+      expect { counter("a").call(Counter::ForwardThenReject["b", 9]) }.to raise_error(Counter::Refused)
+      counter("a").call(Counter::Forward["b", 1])
+
+      eventually { event_store.stream_size("Counter-b") == 1 }
+      expect(event_store.read_stream("Counter-b")).to eq([Counter::Incremented[1]])
     end
 
     it "processes async commands in order" do
       actor = counter("a")
-      (1..10).each { |i| actor.increment_async(i) }
+      (1..10).each { |i| actor.tell(Counter::Increment[i]) }
 
-      expect(actor.count).to eq(55) # 同じシャードのメールボックスに並ぶので、stateの問い合わせは後になる
+      expect(count("a")).to eq(55) # 同じシャードのメールボックスに並ぶので、peek は後になる
       expect(event_store.read_stream("Counter-a").map(&:amount)).to eq((1..10).to_a)
     end
   end
@@ -81,7 +127,7 @@ RSpec.describe Rabes::ActorSystem do
     # シャードを塞いでおき、その間に送ったメッセージが全部メールボックスに溜まった
     # 状態から処理が始まるようにする
     def while_shard_is_busy
-      counter("blocker").sleep_async(0.2)
+      counter("blocker").tell(Counter::Sleep[0.2])
       yield
     end
 
@@ -91,8 +137,8 @@ RSpec.describe Rabes::ActorSystem do
 
     it "does not let a busy actor starve the others" do
       while_shard_is_busy do
-        6.times { counter("busy").increment_async }
-        counter("other").increment_async
+        6.times { counter("busy").tell(Counter::Increment[1]) }
+        counter("other").tell(Counter::Increment[1])
       end
 
       # busyに6件溜まっていても、2件(throughput)処理したところでotherに順番が回る
@@ -101,8 +147,8 @@ RSpec.describe Rabes::ActorSystem do
 
     it "takes turns between actors that both have a backlog" do
       while_shard_is_busy do
-        4.times { counter("a").increment_async }
-        4.times { counter("b").increment_async }
+        4.times { counter("a").tell(Counter::Increment[1]) }
+        4.times { counter("b").tell(Counter::Increment[1]) }
       end
 
       expect(published_actor_ids(8)).to eq(%w[a a b b a a b b])
@@ -110,29 +156,29 @@ RSpec.describe Rabes::ActorSystem do
 
     it "keeps each actor's messages in arrival order" do
       while_shard_is_busy do
-        (1..7).each { |i| counter("a").increment_async(i) }
-        (1..7).each { |i| counter("b").increment_async(i * 10) }
+        (1..7).each { |i| counter("a").tell(Counter::Increment[i]) }
+        (1..7).each { |i| counter("b").tell(Counter::Increment[i * 10]) }
       end
 
-      expect(counter("a").count).to eq(28)
+      expect(count("a")).to eq(28)
       expect(event_store.read_stream("Counter-a").map(&:amount)).to eq((1..7).to_a)
       expect(event_store.read_stream("Counter-b").map(&:amount)).to eq((1..7).map { |i| i * 10 })
     end
 
     it "reports the backlog in stats" do
-      counter("blocker").sleep_async(0.3)
+      counter("blocker").tell(Counter::Sleep[0.3])
       sleep 0.05 # blockerの処理が始まるのを待つ
-      3.times { counter("a").increment_async }
+      3.times { counter("a").tell(Counter::Increment[1]) }
 
       # statsはシャード宛てなので、次の振り分けのタイミングで（aの処理より前に）答えが返る
       expect(system.stats).to include(queued: 3)
-      expect(counter("a").count).to eq(3)
+      expect(count("a")).to eq(3)
       expect(system.stats).to include(queued: 0)
     end
 
     it "finishes queued messages before stopping" do
       while_shard_is_busy do
-        5.times { counter("a").increment_async }
+        5.times { counter("a").tell(Counter::Increment[1]) }
       end
       system.stop
 
@@ -144,25 +190,25 @@ RSpec.describe Rabes::ActorSystem do
     let(:system) { described_class.new(event_store: event_store, shard_count: 1, mailbox_capacity: 3) }
 
     it "refuses messages beyond the capacity without affecting other actors" do
-      counter("blocker").sleep_async(0.2)
+      counter("blocker").tell(Counter::Sleep[0.2])
       sleep 0.05 # blockerの処理が始まるのを待つ
-      5.times { counter("a").increment_async } # 4件目と5件目は溢れる
+      5.times { counter("a").tell(Counter::Increment[1]) } # 4件目と5件目は溢れる
 
-      expect { counter("a").increment }.to raise_error(Rabes::MailboxFull, /Counter-a/)
-      expect(counter("b").increment).to eq([:ok, Counter::Incremented[1]])
+      expect { counter("a").call(Counter::Increment[1]) }.to raise_error(Rabes::MailboxFull, /Counter-a/)
+      expect(counter("b").call(Counter::Increment[1])).to eq(1)
 
-      expect(counter("a").count).to eq(3)
+      expect(count("a")).to eq(3)
       expect(system.stats).to include(dropped: 3, queued: 0)
     end
 
     it "accepts messages again once the backlog is processed" do
-      counter("blocker").sleep_async(0.1)
+      counter("blocker").tell(Counter::Sleep[0.1])
       sleep 0.05
-      4.times { counter("a").increment_async }
+      4.times { counter("a").tell(Counter::Increment[1]) }
 
-      expect(counter("blocker").count).to eq(0) # blockerの後ろに並ぶので、aの処理も済んでいる
-      expect(counter("a").increment).to eq([:ok, Counter::Incremented[1]])
-      expect(counter("a").count).to eq(4)
+      expect(count("blocker")).to eq(0) # blockerの後ろに並ぶので、aの処理も済んでいる
+      expect(counter("a").call(Counter::Increment[1])).to eq(4)
+      expect(count("a")).to eq(4)
     end
   end
 
@@ -173,56 +219,56 @@ RSpec.describe Rabes::ActorSystem do
     it "delivers a message sent from handle to an actor on another shard" do
       from, to = ids
 
-      expect(counter(from).forward(to, 5)).to eq([:ok, Counter::Incremented[5]])
+      expect(counter(from).call(Counter::Forward[to, 5])).to eq(1)
 
-      eventually { counter(to).count == 5 }
-      expect(counter(from).count).to eq(5)
+      eventually { count(to) == 5 }
+      expect(count(from)).to eq(5)
     end
 
     context "with a single shard" do
       let(:system) { described_class.new(event_store: event_store, shard_count: 1) }
 
       it "delivers to an actor on the same shard" do
-        counter("a").forward("b", 5)
+        counter("a").call(Counter::Forward["b", 5])
 
-        eventually { counter("b").count == 5 }
+        eventually { count("b") == 5 }
       end
 
       it "delivers to itself" do
-        counter("a").forward("a", 5)
+        counter("a").call(Counter::Forward["a", 5])
 
-        eventually { counter("a").count == 10 }
+        eventually { count("a") == 10 }
       end
 
       it "keeps the order of messages from one sender" do
-        (1..5).each { |i| counter("a").forward("b", i) }
+        (1..5).each { |i| counter("a").call(Counter::Forward["b", i]) }
 
         eventually { event_store.stream_size("Counter-b") == 5 }
         expect(event_store.read_stream("Counter-b").map(&:amount)).to eq((1..5).to_a)
       end
 
       it "sends nothing when the command crashes" do
-        expect { counter("a").forward_then_crash("b", 99) }.to raise_error(Rabes::ActorCrashed)
-        counter("a").forward("b", 1)
+        expect { counter("a").call(Counter::ForwardThenCrash["b", 99]) }.to raise_error(Rabes::ActorCrashed)
+        counter("a").call(Counter::Forward["b", 1])
 
-        eventually { counter("b").count.positive? }
+        eventually { count("b").positive? }
         expect(event_store.read_stream("Counter-b").map(&:amount)).to eq([1])
       end
 
       it "sends once when the command is retried after a conflict" do
-        counter("a").increment(1)
+        counter("a").call(Counter::Increment[1])
         event_store.append("Counter-a", Counter::Incremented[1]) # 別ライターが先に書く → 1回目は競合
 
-        counter("a").forward("b", 5)
-        counter("a").forward("b", 7)
+        counter("a").call(Counter::Forward["b", 5])
+        counter("a").call(Counter::Forward["b", 7])
 
         eventually { event_store.stream_size("Counter-b") == 2 }
         expect(event_store.read_stream("Counter-b").map(&:amount)).to eq([5, 7])
       end
 
       it "does not let an actor wait for another actor" do
-        expect { counter("a").ask_inside("b") }
-          .to raise_error(Rabes::ActorCrashed, /cannot wait for another actor/)
+        expect { counter("a").call(Counter::AskInside["b"]) }
+          .to raise_error(Rabes::ActorCrashed, /cannot wait for another aggregate/)
       end
     end
   end
@@ -232,7 +278,7 @@ RSpec.describe Rabes::ActorSystem do
       port = Ractor::Port.new
       system = described_class.new(event_store: event_store, shard_count: 1, publisher_port: port)
 
-      Counter.new("a", system: system).increment_twice(2)
+      Counter.ref("a", system: system).call(Counter::IncrementTwice[2])
 
       expect(port.receive).to eq([:publish, Counter::Incremented[2],
                                   { stream_id: "Counter-a", actor_id: "a", version: 1 }])
@@ -246,35 +292,35 @@ RSpec.describe Rabes::ActorSystem do
     let(:system) { described_class.new(event_store: event_store, shard_count: 1) }
 
     it "raises ActorCrashed to the caller" do
-      expect { counter("a").crash! }.to raise_error(Rabes::ActorCrashed, /Counter-a: RuntimeError: boom/)
+      expect { counter("a").call(Counter::Crash[]) }.to raise_error(Rabes::ActorCrashed, /Counter-a: RuntimeError: boom/)
     end
 
     it "discards only the crashed actor and recovers it from events" do
-      counter("a").increment(10)
-      counter("b").increment(20)
+      counter("a").call(Counter::Increment[10])
+      counter("b").call(Counter::Increment[20])
 
-      expect { counter("a").crash! }.to raise_error(Rabes::ActorCrashed)
+      expect { counter("a").call(Counter::Crash[]) }.to raise_error(Rabes::ActorCrashed)
 
       stats = system.stats[:shards].first
       expect(stats).to include(active_count: 1, crashes: 1) # bは同じシャードで生きたまま
-      expect(counter("b").count).to eq(20)
-      expect(counter("a").count).to eq(10)
-      expect(counter("a").increment(1)).to eq([:ok, Counter::Incremented[1]])
+      expect(count("b")).to eq(20)
+      expect(count("a")).to eq(10)
+      expect(counter("a").call(Counter::Increment[1])).to eq(2)
     end
   end
 
   describe "optimistic concurrency" do
     it "re-evaluates the command against fresh state when another writer got in first" do
-      actor = LimitedCounter.new("a", system: system)
-      actor.increment(4)
+      actor = LimitedCounter.ref("a", system: system)
+      actor.call(LimitedCounter::Increment[4])
 
       # 別プロセスのライターを模して、アクターを通さずに直接書く
       event_store.append("LimitedCounter-a", LimitedCounter::Incremented[5])
 
       # キャッシュ(4)のままなら通ってしまうが、読み直した状態(9)では上限超え
-      expect(actor.increment(2)).to eq([:rejected, :limit_exceeded])
-      expect(actor.increment(1)).to eq([:ok, LimitedCounter::Incremented[1]])
-      expect(actor.count).to eq(10)
+      expect { actor.call(LimitedCounter::Increment[2]) }.to raise_error(LimitedCounter::LimitExceeded)
+      expect(actor.call(LimitedCounter::Increment[1])).to eq(3)
+      expect(count("a", LimitedCounter)).to eq(10)
       expect(event_store.stream_size("LimitedCounter-a")).to eq(3)
     end
   end
@@ -284,12 +330,12 @@ RSpec.describe Rabes::ActorSystem do
       let(:options) { { passivate_after: 0.1 } }
 
       it "releases idle actors and rehydrates them on demand" do
-        counter("a").increment(7)
+        counter("a").call(Counter::Increment[7])
         expect(system.stats[:active_count]).to eq(1)
 
         eventually { system.stats[:active_count].zero? }
 
-        expect(counter("a").count).to eq(7)
+        expect(count("a")).to eq(7)
       end
     end
 
@@ -297,22 +343,21 @@ RSpec.describe Rabes::ActorSystem do
       let(:system) { described_class.new(event_store: event_store, shard_count: 1, max_actors_per_shard: 3) }
 
       it "evicts the least recently used actor" do
-        %w[a b c].each { |id| counter(id).increment(1) }
-        counter("a").count # aを使う → 最も古いのはb
-        counter("d").increment(1)
+        %w[a b c].each { |id| counter(id).call(Counter::Increment[1]) }
+        count("a") # aを使う → 最も古いのはb
+        counter("d").call(Counter::Increment[1])
 
         expect(system.stats[:active_count]).to eq(3)
-        expect(counter("b").count).to eq(1) # 追い出されてもイベントから戻る
+        expect(count("b")).to eq(1) # 追い出されてもイベントから戻る
       end
     end
 
-    it "passivates explicitly via #stop" do
-      actor = counter("a")
-      actor.increment(3)
-      actor.stop
+    it "passivates explicitly" do
+      counter("a").call(Counter::Increment[3])
+      system.passivate(Counter, "a")
 
       expect(system.stats[:active_count]).to eq(0)
-      expect(actor.count).to eq(3)
+      expect(count("a")).to eq(3)
     end
   end
 
@@ -320,22 +365,22 @@ RSpec.describe Rabes::ActorSystem do
     let(:system) { described_class.new(event_store: event_store, shard_count: 1, max_restarts: 2, within: 60) }
 
     it "wakes the waiting caller and restarts the shard" do
-      counter("a").increment(10)
+      counter("a").call(Counter::Increment[10])
 
-      expect { counter("a").kill_shard! }.to raise_error(Rabes::ShardUnavailable)
+      expect { counter("a").call(Counter::KillShard[]) }.to raise_error(Rabes::ShardUnavailable)
 
       eventually { system.stats[:restarts] == { 0 => 1 } }
-      expect(counter("a").count).to eq(10)
-      expect(counter("a").increment(1)).to eq([:ok, Counter::Incremented[1]])
+      expect(count("a")).to eq(10)
+      expect(counter("a").call(Counter::Increment[1])).to eq(2)
     end
 
     it "gives up after max_restarts" do
       3.times do
-        expect { counter("a").kill_shard! }.to raise_error(Rabes::ShardUnavailable)
+        expect { counter("a").call(Counter::KillShard[]) }.to raise_error(Rabes::ShardUnavailable)
         sleep 0.1
       end
 
-      expect { counter("a").count }.to raise_error(Rabes::ShardUnavailable)
+      expect { count("a") }.to raise_error(Rabes::ShardUnavailable)
     end
   end
 end

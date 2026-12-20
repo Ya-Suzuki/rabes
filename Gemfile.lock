@@ -1,17 +1,19 @@
 PATH
   remote: rabes-core
   specs:
-    rabes (0.1.0)
+    rabes (0.2.0)
 
 GEM
   remote: https://rubygems.org/
   specs:
     pg (1.6.3)
     pg (1.6.3-arm64-darwin)
+    pg (1.6.3-x86_64-linux)
 
 PLATFORMS
   arm64-darwin-23
   arm64-darwin-24
+  x86_64-linux
 
 DEPENDENCIES
   pg

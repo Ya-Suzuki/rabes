@@ -23,7 +23,7 @@ busy busy other busy busy busy busy
 1つのアクターにコマンドが溜まっても、同じシャードの他のアクターは `throughput` 件ごとに順番が回ってきます。同じアクター宛てのメッセージは、必ず到着順に処理されます。
 
 {: .note }
-切り替わるのはメッセージの合間だけです。`handle` の中で長くブロックすると、その間は同じシャードの他のアクターも待たされます。
+切り替わるのはメッセージの合間だけです。コマンドハンドラの中で長くブロックすると、その間は同じシャードの他のアクターも待たされます。
 
 ## 容量の上限
 
@@ -31,25 +31,22 @@ busy busy other busy busy busy busy
 
 | 送り方 | 満杯のとき |
 |---|---|
-| `send_command_sync` | `Rabes::MailboxFull` |
-| `send_command` | 警告を出して破棄 |
+| `Ref#call` | `Rabes::MailboxFull` |
+| `Ref#tell` | 警告を出して破棄 |
 
 ## アクター間メッセージング
 
-`handle` の中で他のアクターのハンドルを作り、非同期のコマンドを送れます。
+コマンドハンドラの中で、他の集約の ref に非同期のコマンドを送れます。
 
 ```ruby
-def deposit_later(amount) = send_command(Deposit[amount])
+command Transfer do |cmd|
+  raise InsufficientFunds if @balance < cmd.amount
 
-def handle(command, state)
-  case command
-  in Transfer(to:, amount:)
-    Account.new(to).deposit_later(amount)
-    [:persist, MoneyTransferred[to, amount]]
-  end
+  Account.ref(cmd.to).tell(Deposit[cmd.amount])
+  apply MoneyTransferred[cmd.to, cmd.amount]
 end
 ```
 
-- 送信は、そのコマンドのイベントが永続化された後に行われる。例外で落ちた回や、競合でやり直した回の分は送られない
+- 送信は、そのコマンドのイベントが永続化された後に行われる。断った回、例外で落ちた回、競合でやり直した回の分は送られない
 - 配送は at-most-once。永続化の直後にプロセスが落ちると失われるので、確実に届けたい連携はイベントの購読側で行う
-- `handle` の中で返信を待つこと（`send_command_sync` / `state`）はできない。シャードごと止まり、相手が同じシャードならデッドロックするため
+- コマンドハンドラの中で返信を待つこと（`Ref#call`）はできない。シャードごと止まり、相手が同じシャードならデッドロックするため

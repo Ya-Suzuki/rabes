@@ -7,32 +7,23 @@ description: An actor-based event sourcing library for Ruby 4.0 Ractors.
 ---
 
 ```ruby
-class BankAccount < Rabes::PersistentActor
+class BankAccount < Rabes::Aggregate
   Deposit        = Data.define(:amount)
   MoneyDeposited = Data.define(:amount)
 
-  def initial_state = { balance: 0 }
-
-  # command -> events (decide)
-  def handle(command, state)
-    case command
-    in Deposit(amount:) then [:persist, MoneyDeposited[amount]]
-    end
+  def initialize
+    @balance = 0
   end
 
-  # events -> state (a pure function)
-  def apply_event(event, state)
-    case event
-    in MoneyDeposited(amount:)
-      state.merge(balance: state[:balance] + amount)
-    end
+  # command → events (decide and apply; the shard saves them)
+  command Deposit do |cmd|
+    apply MoneyDeposited[cmd.amount]
   end
 
-  def deposit(amount) = send_command_sync(Deposit[amount])
-  def balance = state[:balance]
+  # event → state (the only place where state changes)
+  on(MoneyDeposited) { |event| @balance += event.amount }
 end
 
-account = BankAccount.new("account-123")
-account.deposit(1000)
-account.balance # => 1000 (after a restart too: rebuilt from events)
+account = BankAccount.ref("account-123")
+account.call(BankAccount::Deposit[1000]) # => 1 (the version after saving; rebuilt from events after a restart)
 ```

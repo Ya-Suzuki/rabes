@@ -33,9 +33,9 @@ EventStore はイベントの保存先です。各シャード Ractor は EventS
 イベントが増えると、復元のたびに全イベントを再生するのが重くなります。Rabes は `snapshot_every`（既定 100）イベントごとに状態を保存し、復元時はそこから後のイベントだけを再生します。PostgreSQL で 10,000 イベントのストリームを復元する時間は、約 28ms から 0.3ms になりました。
 
 ```ruby
-class Ledger < Rabes::PersistentActor
+class Ledger < Rabes::Aggregate
   snapshot_every 500    # このクラスだけ間隔を変える（nil で無効）
-  snapshot_schema 2     # state の形や apply_event の意味を変えたら上げる
+  snapshot_schema 2     # 状態の形やイベントハンドラの意味を変えたら上げる
 end
 ```
 
@@ -45,12 +45,12 @@ end
 - PostgreSQL では `rabes_snapshots` テーブルに Marshal で保存する。state は Marshal できるオブジェクトであること
 
 {: .warning }
-`apply_event` の結果が変わる変更をしたら、`snapshot_schema` を上げてください。上げないと、古い意味で作られた状態から復元されます。
+イベントハンドラの結果（状態の形）が変わる変更をしたら、`snapshot_schema` を上げてください。上げないと、古い意味で作られた状態から復元されます。
 
 ## Passivation
 
 メモリ上のアクターは、`passivate_after` 秒アイドルが続くか、シャードの保持数が `max_actors_per_shard` を超えると解放されます。次のコマンドで、スナップショットとイベントから復元されます。
 
 ```ruby
-account.stop # 明示的に解放する
+Rabes.system.passivate(BankAccount, "account-123") # 明示的に解放する
 ```
