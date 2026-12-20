@@ -2,7 +2,7 @@
 
 require_relative "../lib/rabes"
 
-class BankAccount < Rabes::PersistentActor
+class BankAccount < Rabes::Aggregate
   # Commands
   Deposit = Data.define(:amount)
   Withdraw = Data.define(:amount)
@@ -11,72 +11,57 @@ class BankAccount < Rabes::PersistentActor
   MoneyDeposited = Data.define(:amount)
   MoneyWithdrawn = Data.define(:amount)
 
-  def initial_state
-    { balance: 0 }
+  # 拒否の理由。呼び出し側にそのまま raise される
+  class InsufficientFunds < Rabes::Rejected; end
+
+  attr_reader :balance # 確認用（peek したコピーで読む）
+
+  def initialize
+    @balance = 0
   end
 
-  def deposit(amount)
-    send_command_sync(Deposit[amount])
+  # コマンド: 判断して、起きたことを apply する。保存はしない
+  command Deposit do |cmd|
+    apply MoneyDeposited[cmd.amount]
   end
 
-  def withdraw(amount)
-    send_command_sync(Withdraw[amount])
+  command Withdraw do |cmd|
+    raise InsufficientFunds, "balance is #{@balance}" if @balance < cmd.amount
+
+    apply MoneyWithdrawn[cmd.amount]
   end
 
-  def balance
-    state[:balance]
-  end
-
-  # コマンドを処理してイベントを返す
-  def handle(command, state)
-    case command
-    in Deposit(amount:)
-      [:persist, MoneyDeposited[amount]]
-
-    in Withdraw(amount:)
-      if state[:balance] >= amount
-        [:persist, MoneyWithdrawn[amount]]
-      else
-        [:reject, :insufficient_funds]
-      end
-    end
-  end
-
-  # イベントを適用して新しい状態を返す
-  def apply_event(event, state)
-    case event
-    in MoneyDeposited(amount:)
-      state.merge(balance: state[:balance] + amount)
-    in MoneyWithdrawn(amount:)
-      state.merge(balance: state[:balance] - amount)
-    end
-  end
+  # イベント: 状態が変わるのはここだけ
+  on(MoneyDeposited) { |event| @balance += event.amount }
+  on(MoneyWithdrawn) { |event| @balance -= event.amount }
 end
 
 # --- 使用例 ---
 if __FILE__ == $0
-  # 設定
   Rabes.configure do |config|
     config.event_store = Rabes::EventStore::Memory.new
   end
 
-  # アカウント作成
-  account = BankAccount.new("account-123")
-  puts "Initial balance: #{account.balance}"
+  account = BankAccount.ref("account-123")
 
-  # 入金
-  account.deposit(1000)
-  puts "After deposit: #{account.balance}"
+  # call は処理が済むまで待ち、保存後のバージョンを返す
+  puts "deposit 1000  -> version #{account.call(BankAccount::Deposit[1000])}"
+  puts "withdraw 300  -> version #{account.call(BankAccount::Withdraw[300])}"
 
-  # 出金
-  account.withdraw(300)
-  puts "After withdraw: #{account.balance}"
+  begin
+    account.call(BankAccount::Withdraw[1000])
+  rescue BankAccount::InsufficientFunds => e
+    puts "withdraw 1000 -> rejected (#{e.message})"
+  end
 
-  # 残高不足（拒否される）
-  account.withdraw(1000)
-  puts "After rejected withdraw: #{account.balance}"
+  puts "events: #{Rabes.event_store.read_stream(account.stream_id).inspect}"
+
+  # 確認用: 集約のコピーを取り出して状態を見る（アプリの読み出しは読みモデルで行う）
+  puts "balance (peek): #{Rabes.system.peek(BankAccount, 'account-123').balance}"
 
   puts "\n--- Recovery test ---"
-  recovered = BankAccount.new("account-123")
-  puts "Recovered balance: #{recovered.balance}"
+  Rabes.system.passivate(BankAccount, "account-123") # メモリから解放 → 次はイベントから復元
+  puts "balance after recovery (peek): #{Rabes.system.peek(BankAccount, 'account-123').balance}"
+
+  Rabes.shutdown
 end

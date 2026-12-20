@@ -1,59 +1,55 @@
 # frozen_string_literal: true
 
 # アクター間メッセージング: 口座から口座への送金。
-# 出金側の handle が入金側のアクターにコマンドを送る。
+# 出金側のコマンドハンドラが、入金側の集約にコマンドを送る。
 
 require_relative "../lib/rabes"
 
-class Account < Rabes::PersistentActor
+class Account < Rabes::Aggregate
   Deposit = Data.define(:amount)
   Transfer = Data.define(:to, :amount)
 
   MoneyDeposited = Data.define(:amount)
   MoneyTransferred = Data.define(:to, :amount)
 
-  def initial_state = { balance: 0 }
+  class InsufficientFunds < Rabes::Rejected; end
 
-  def deposit(amount) = send_command_sync(Deposit[amount])
-  def deposit_later(amount) = send_command(Deposit[amount])
-  def transfer(to, amount) = send_command_sync(Transfer[to, amount])
-  def balance = state[:balance]
+  attr_reader :balance
 
-  def handle(command, state)
-    case command
-    in Deposit(amount:)
-      [:persist, MoneyDeposited[amount]]
-    in Transfer(amount:) if state[:balance] < amount
-      [:reject, :insufficient_funds]
-    in Transfer(to:, amount:)
-      # 出金イベントの永続化が成功した後で、相手のメールボックスに届く
-      Account.new(to).deposit_later(amount)
-      [:persist, MoneyTransferred[to, amount]]
-    end
+  def initialize
+    @balance = 0
   end
 
-  def apply_event(event, state)
-    case event
-    in MoneyDeposited(amount:)
-      state.merge(balance: state[:balance] + amount)
-    in MoneyTransferred(amount:)
-      state.merge(balance: state[:balance] - amount)
-    end
+  command(Deposit) { |cmd| apply MoneyDeposited[cmd.amount] }
+
+  command Transfer do |cmd|
+    raise InsufficientFunds, "balance is #{@balance}" if @balance < cmd.amount
+
+    # 出金イベントの永続化が成功した後で、相手のメールボックスに届く
+    Account.ref(cmd.to).tell(Deposit[cmd.amount])
+    apply MoneyTransferred[cmd.to, cmd.amount]
   end
+
+  on(MoneyDeposited) { |event| @balance += event.amount }
+  on(MoneyTransferred) { |event| @balance -= event.amount }
 end
 
 Rabes.configure { |c| c.event_store = Rabes::EventStore::Memory.new }
 
-alice = Account.new("alice")
-bob = Account.new("bob")
+def balances = %w[alice bob].map { |id| "#{id}=#{Rabes.system.peek(Account, id).balance}" }.join(" ")
 
-alice.deposit(1000)
-puts "alice=#{alice.balance} bob=#{bob.balance}"
+alice = Account.ref("alice")
+alice.call(Account::Deposit[1000])
+puts balances
 
-puts "transfer 300: #{alice.transfer('bob', 300).first}"
-puts "transfer 5000: #{alice.transfer('bob', 5000).inspect}"
+puts "transfer 300: version #{alice.call(Account::Transfer['bob', 300])}"
+begin
+  alice.call(Account::Transfer["bob", 5000])
+rescue Account::InsufficientFunds => e
+  puts "transfer 5000: rejected (#{e.message})"
+end
 
 sleep 0.1 # 入金は非同期に届く
-puts "alice=#{alice.balance} bob=#{bob.balance}"
+puts balances
 
 Rabes.shutdown

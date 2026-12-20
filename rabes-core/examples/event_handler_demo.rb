@@ -10,29 +10,34 @@ puts "=== Event Handler Demo ==="
 # イベントハンドラを登録
 Rabes.subscribe(BankAccount::MoneyDeposited) do |event, metadata|
   puts "[Handler] Deposit received: #{event.amount} yen"
-  puts "          Stream: #{metadata[:stream_id]}"
+  puts "          Stream: #{metadata[:stream_id]} (version #{metadata[:version]})"
 end
 
-Rabes.subscribe(BankAccount::MoneyWithdrawn) do |event, metadata|
+Rabes.subscribe(BankAccount::MoneyWithdrawn) do |event, _metadata|
   puts "[Handler] Withdrawal: #{event.amount} yen"
 end
 
 # 全イベントをログ
-Rabes.subscribe_all do |event, metadata|
+Rabes.subscribe_all do |event, _metadata|
   puts "[Audit] Event: #{event.class.name} at #{Time.now}"
 end
 
-# アカウント操作
-account = BankAccount.new("account-1")
+account = BankAccount.ref("account-1")
 
 puts "\n--- Deposit ---"
-account.deposit(1000)
+account.call(BankAccount::Deposit[1000])
+sleep 0.05 # ハンドラは別スレッドで呼ばれる
 
 puts "\n--- Withdraw ---"
-account.withdraw(300)
+account.call(BankAccount::Withdraw[300])
+sleep 0.05
 
-puts "\n--- Rejected (no handler called) ---"
-result = account.withdraw(10000)
-puts "Result: #{result.inspect}"
+puts "\n--- Rejected (no event, no handler called) ---"
+begin
+  account.call(BankAccount::Withdraw[10_000])
+rescue BankAccount::InsufficientFunds => e
+  puts "Rejected: #{e.message}"
+end
+sleep 0.05
 
-puts "\nFinal balance: #{account.balance}"
+Rabes.shutdown

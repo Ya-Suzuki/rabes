@@ -40,7 +40,7 @@ The gains shrink when:
 - **You run Puma with several processes**: the cores are already used by processes
 - **Garbage collection is heavy**: GC pauses every Ractor, so allocation-heavy work stops scaling
 
-Ractors pay off when replaying events or `handle` is CPU-bound and you want one process to use every core.
+Ractors pay off when replaying events or handling commands is CPU-bound and you want one process to use every core.
 
 ## Is it safe to write one aggregate from several Rails processes?
 
@@ -50,6 +50,6 @@ Yes. Appends use optimistic locking; if another process wrote first, the state i
 
 No, delivery is at most once. If the process dies right after writing an event, the handler never sees it. For read models that must not miss anything, follow the [sample app's read models](sample-app.html#read-models): ignore duplicates by version and fill gaps from the event store.
 
-## What should I watch when changing `apply_event`?
+## What should I watch when changing an event handler?
 
-A snapshot is state built with the `apply_event` of its time. If a change alters the result, bump `snapshot_schema`; old snapshots are then ignored and the state is rebuilt from events. Events themselves are immutable, so never rewrite them.
+A snapshot is state built with the event handlers of its time. If a change alters the result, bump `snapshot_schema`; old snapshots are then ignored and the state is rebuilt from events. Events themselves are immutable, so never rewrite them.

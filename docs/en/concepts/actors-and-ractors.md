@@ -17,7 +17,7 @@ Rabes keeps three things apart.
 | Layer | Meaning | In Rabes |
 |---|---|---|
 | Aggregate | A unit of the domain (account 123, auction 456) | A stream of events identified by `stream_id` |
-| Actor | A logical unit that owns state and handles one message at a time | An entry inside a shard Ractor (behavior + state + version) |
+| Actor | A logical unit that owns state and handles one message at a time | An entry inside a shard Ractor (aggregate instance + version) |
 | Execution unit | What actually runs code on a CPU | A shard Ractor (one per core) |
 
 **Aggregate to actor is one to one.** Each account has its own state, its own serial processing, and crashes and recovers on its own. **Actor to execution unit is many to few**: many actors share a few shard Ractors.
@@ -40,7 +40,7 @@ Ractors play the role of Erlang's schedulers or Akka's dispatcher. Fifty thousan
 
 Even without one Ractor per actor, Ractors do real work.
 
-- **Parallel CPU**: shards are not bound by the GVL, so `handle`, `apply_event`, event replay during recovery and JSON conversion use several cores in one process
+- **Parallel CPU**: shards are not bound by the GVL, so command and event handlers, event replay during recovery and JSON conversion use several cores in one process
 - **Enforced isolation**: only shareable objects cross Ractors, so "nobody touches an actor's state from outside" and "commands and events are immutable" are guaranteed by the language, not by convention
 - **Failure boundaries**: when a shard dies, the others keep running, and `Ractor#monitor` detects it so it can be restarted
 

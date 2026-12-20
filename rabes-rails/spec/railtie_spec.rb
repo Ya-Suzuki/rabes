@@ -2,25 +2,18 @@
 
 require "securerandom"
 
-class RailsAccount < Rabes::PersistentActor
+class RailsAccount < Rabes::Aggregate
   Deposit = Data.define(:amount)
   Deposited = Data.define(:amount)
 
-  def initial_state = { balance: 0 }
-  def deposit(amount) = send_command_sync(Deposit[amount])
-  def balance = state[:balance]
+  attr_reader :balance
 
-  def handle(command, _state)
-    case command
-    in Deposit(amount:) then [:persist, Deposited[amount]]
-    end
+  def initialize
+    @balance = 0
   end
 
-  def apply_event(event, state)
-    case event
-    in Deposited(amount:) then state.merge(balance: state[:balance] + amount)
-    end
-  end
+  command(Deposit) { |cmd| apply Deposited[cmd.amount] }
+  on(Deposited) { |event| @balance += event.amount }
 end
 
 RSpec.describe Rabes::Rails::Railtie do
@@ -52,11 +45,12 @@ RSpec.describe Rabes::Rails::Railtie do
       skip "PostgreSQL is not available: #{e.class}"
     end
 
-    account = RailsAccount.new(SecureRandom.hex(8))
-    account.deposit(100)
-    account.deposit(50)
+    id = SecureRandom.hex(8)
+    account = RailsAccount.ref(id)
 
-    expect(account.balance).to eq(150)
+    expect(account.call(RailsAccount::Deposit[100])).to eq(1)
+    expect(account.call(RailsAccount::Deposit[50])).to eq(2)
+    expect(Rabes.system.peek(RailsAccount, id).balance).to eq(150)
     expect(Rabes.system.stats).to include(shard_count: 2)
   end
 end

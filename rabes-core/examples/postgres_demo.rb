@@ -18,32 +18,39 @@ Rabes::EventStore::Postgres.create_schema(**Rabes.configuration.postgres_options
 event_store = Rabes::EventStore::Postgres.new
 Rabes.configure { |c| c.event_store = event_store }
 
+def balance(account) = Rabes.system.peek(BankAccount, account.id).balance # 確認用
+
+def withdraw(account, amount)
+  "version #{account.call(BankAccount::Withdraw[amount])}"
+rescue BankAccount::InsufficientFunds => e
+  "rejected (#{e.message})"
+end
+
 puts "=== PostgreSQL EventStore Demo ==="
 
-accounts = 5.times.map { BankAccount.new("account-#{SecureRandom.hex(4)}") }
+accounts = Array.new(5) { BankAccount.ref("account-#{SecureRandom.hex(4)}") }
 
 puts "\n--- Shard distribution ---"
 accounts.each_with_index do |account, i|
-  account.deposit(1000 * (i + 1))
-  puts "Account #{i}: balance=#{account.balance} shard=#{Rabes.system.shard_index(account.stream_id)}"
+  account.call(BankAccount::Deposit[1000 * (i + 1)])
+  puts "Account #{i}: balance=#{balance(account)} shard=#{Rabes.system.shard_index(account.stream_id)}"
 end
 puts "Actors per shard: #{Rabes.system.stats[:shards].map { |s| s[:active_count] }.inspect}"
 
 puts "\n--- Single account test ---"
 account = accounts.first
-account.withdraw(300)
-puts "After withdraw(300): #{account.balance}"
-puts "Withdraw(10000) result: #{account.withdraw(10_000).inspect}"
+puts "Withdraw(300): #{withdraw(account, 300)}, balance=#{balance(account)}"
+puts "Withdraw(10000): #{withdraw(account, 10_000)}"
 
 puts "\n--- Recovery test ---"
-account.stop # メモリから解放 → 次のアクセスでPostgreSQLから復元
-puts "Recovered balance: #{account.balance}"
+Rabes.system.passivate(BankAccount, account.id) # メモリから解放 → 次のアクセスでPostgreSQLから復元
+puts "Recovered balance: #{balance(account)}"
 
 puts "\n--- Optimistic concurrency test ---"
 # 別プロセスのライターを模して、アクターを通さずに直接書く
 event_store.append(account.stream_id, BankAccount::MoneyWithdrawn[700])
 # アクターのキャッシュは古いが、競合を検知して最新状態(0)で判定し直す
-puts "Withdraw(100) after external write: #{account.withdraw(100).inspect}"
-puts "Balance: #{account.balance}"
+puts "Withdraw(100) after external write: #{withdraw(account, 100)}"
+puts "Balance: #{balance(account)}"
 
 Rabes.shutdown

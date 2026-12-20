@@ -23,7 +23,7 @@ busy busy other busy busy busy busy
 A backlog on one actor does not hold the others back for long: every other actor on the shard gets a turn every `throughput` messages. Messages for one actor are always processed in arrival order.
 
 {: .note }
-Actors switch only between messages. If `handle` blocks for a long time, every other actor on that shard waits too.
+Actors switch only between messages. If a command handler blocks for a long time, every other actor on that shard waits too.
 
 ## Mailbox capacity
 
@@ -31,25 +31,22 @@ With `mailbox_capacity` set, an actor whose queue has reached that size accepts 
 
 | How it was sent | When the mailbox is full |
 |---|---|
-| `send_command_sync` | `Rabes::MailboxFull` |
-| `send_command` | Dropped with a warning |
+| `Ref#call` | `Rabes::MailboxFull` |
+| `Ref#tell` | Dropped with a warning |
 
 ## Messaging between actors
 
-Inside `handle`, create a handle for another actor and send it an asynchronous command.
+Inside a command handler, send an asynchronous command to another aggregate through its ref.
 
 ```ruby
-def deposit_later(amount) = send_command(Deposit[amount])
+command Transfer do |cmd|
+  raise InsufficientFunds if @balance < cmd.amount
 
-def handle(command, state)
-  case command
-  in Transfer(to:, amount:)
-    Account.new(to).deposit_later(amount)
-    [:persist, MoneyTransferred[to, amount]]
-  end
+  Account.ref(cmd.to).tell(Deposit[cmd.amount])
+  apply MoneyTransferred[cmd.to, cmd.amount]
 end
 ```
 
-- Messages are sent after the command's events are persisted. Attempts that raise, or that are retried after a conflict, send nothing
+- Messages are sent after the command's events are persisted. Attempts that are refused, raise, or are retried after a conflict send nothing
 - Delivery is at most once. If the process dies right after persisting, the message is lost; use event subscribers for anything that must arrive
-- `handle` cannot wait for a reply (`send_command_sync`, `state`): that would stall the shard, and deadlock if the other actor lives on the same shard
+- A command handler cannot wait for a reply (`Ref#call`): that would stall the shard, and deadlock if the other actor lives on the same shard

@@ -23,30 +23,38 @@ gem "pg" # for the PostgreSQL event store
 ```ruby
 require "rabes"
 
-Deposit = Data.define(:amount)
-MoneyDeposited = Data.define(:amount)
+class BankAccount < Rabes::Aggregate
+  Deposit = Data.define(:amount)
+  Withdraw = Data.define(:amount)
+  MoneyDeposited = Data.define(:amount)
+  MoneyWithdrawn = Data.define(:amount)
+  class InsufficientFunds < Rabes::Rejected; end
 
-class BankAccount < Rabes::PersistentActor
-  def initial_state = { balance: 0 }
-
-  def handle(command, state)
-    case command
-    in Deposit(amount:) then [:persist, MoneyDeposited[amount]]
-    end
+  def initialize
+    @balance = 0
   end
 
-  def apply_event(event, state)
-    case event
-    in MoneyDeposited(amount:) then state.merge(balance: state[:balance] + amount)
-    end
+  command(Deposit) { |cmd| apply MoneyDeposited[cmd.amount] }
+
+  command Withdraw do |cmd|
+    raise InsufficientFunds if @balance < cmd.amount
+
+    apply MoneyWithdrawn[cmd.amount]
   end
 
-  def deposit(amount) = send_command_sync(Deposit[amount])
+  on(MoneyDeposited) { |event| @balance += event.amount }
+  on(MoneyWithdrawn) { |event| @balance -= event.amount }
 end
 
 Rabes.configure { |c| c.event_store = Rabes::EventStore::Memory.new }
-BankAccount.new("acc-1").deposit(100)
+
+account = BankAccount.ref("acc-1")
+account.call(BankAccount::Deposit[100])  # => 1 (stream version after saving)
+account.call(BankAccount::Withdraw[500]) # raises BankAccount::InsufficientFunds
 ```
+
+The aggregate only decides and applies events; the shard saves them (with optimistic locking).
+From the outside you hold a ref and send commands, never the aggregate itself.
 
 See the [getting started guide](https://ya-suzuki.github.io/rabes/en/getting-started.html) for the full API.
 

@@ -36,23 +36,23 @@ bin/rails auction:bidding_war     # 20 bidders × 10 bids on one listing at once
 ```
 
 ```
-bids: 200 (1670/s)
-  accepted: 36
-  rejected: 164 (below the minimum bid)
+bids: 200 (542/s)
+  accepted: 78
+  rejected: 122 (below the minimum bid)
 
 checks
   accepted bids = recorded bid events: OK
   every bid is at least 100 above the previous highest: OK
-  current price = highest accepted bid (6300): OK
+  last bid = highest accepted bid (19700): OK
 ```
 
 (The task prints these lines in Japanese.)
 
-Each bidder reads the current price and bids above it, but other bids are processed in between. Because the actor decides one bid at a time, bids based on a stale price are correctly rejected. The app has no locks.
+Each bidder reads the current price from the event store and bids above it, but other bids are processed in between. Because the actor decides one bid at a time, bids based on a stale price are correctly rejected. The app has no locks.
 
 ## Time travel
 
-An auction's page lists all of its events. Click one to see the state as of that event. Past states are not stored anywhere: they are rebuilt by applying the events in order with `apply_event`.
+An auction's page lists all of its events. Click one to see the state as of that event. Past states are not stored anywhere: they are rebuilt by replaying the events into the aggregate (`Auction.replay`).
 
 ## Read models
 
@@ -69,19 +69,19 @@ Rabes delivers events at most once, but read models built this way do not miss a
 
 ## Testing aggregates
 
-`handle` and `apply_event` are pure functions, so you can test them as "past events + command → new events", without a database or actors.
+The aggregate only collects the events it applies and never saves them, so you can test it as "past events + command → new events", without a database or actors.
 
 ```ruby
 def decide(given, command)
-  actor = Auction.behavior("test")
-  state = given.reduce(actor.initial_state) { |s, event| actor.apply_event(event, s) }
-  actor.handle(command, state)
+  auction = Auction.replay(given)
+  auction.handle(command)
+  auction.pending_events
 end
 
 test "a bid at or above the buyout price places the bid and closes the auction" do
   given = [Auction::Opened["Camera", "alice", 1000, 3000]]
 
-  assert_equal [:persist, Auction::BidPlaced["bob", 3000], Auction::Closed["bob", 3000, "buyout"]],
+  assert_equal [Auction::BidPlaced["bob", 3000], Auction::Closed["bob", 3000, "buyout"]],
                decide(given, Auction::PlaceBid["bob", 9999])
 end
 ```

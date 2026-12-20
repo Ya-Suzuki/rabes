@@ -1,4 +1,4 @@
-<% content_for :title, "#{@state[:title]} | Auction House" %>
+<% content_for :title, "#{@state.title} | Auction House" %>
 <% live = @at.nil? %>
 
 <p class="back"><%= link_to "← 出品一覧", root_path %></p>
@@ -14,36 +14,36 @@
 
     <div class="card auction">
       <div class="auction__head">
-        <h1><%= @state[:title] %></h1>
-        <span class="badge badge--<%= @state[:status] == :open ? "open" : (@state[:winner] ? "sold" : "unsold") %>"><%= state_status_label(@state) %></span>
+        <h1><%= @state.title %></h1>
+        <span class="badge badge--<%= @state.status == :open ? "open" : (@state.winner ? "sold" : "unsold") %>"><%= status_label(@state) %></span>
       </div>
-      <p class="muted">出品者 <%= @state[:seller] %> ・ 開始 <%= yen(@state[:starting_price]) %><% if @state[:buyout_price] %> ・ 即決 <%= yen(@state[:buyout_price]) %><% end %></p>
+      <p class="muted">出品者 <%= @state.seller %> ・ 開始 <%= yen(@state.starting_price) %><% if @state.buyout_price %> ・ 即決 <%= yen(@state.buyout_price) %><% end %></p>
 
       <dl class="stats">
-        <div><dt><%= @state[:status] == :closed ? "落札価格" : "現在価格" %></dt><dd class="price"><%= yen(@state[:status] == :closed ? @state[:final_price] : @state[:price] || @state[:starting_price]) %></dd></div>
-        <div><dt><%= @state[:status] == :closed ? "落札者" : "最高額の入札者" %></dt><dd><%= (@state[:status] == :closed ? @state[:winner] : @state[:leader]) || "—" %></dd></div>
-        <div><dt>入札数</dt><dd><%= @state[:bid_count] %>件（<%= @state[:bidders].size %>人）</dd></div>
+        <div><dt><%= @state.status == :closed ? "落札価格" : "現在価格" %></dt><dd class="price"><%= yen(@state.status == :closed ? @state.final_price : @state.price || @state.starting_price) %></dd></div>
+        <div><dt><%= @state.status == :closed ? "落札者" : "最高額の入札者" %></dt><dd><%= (@state.status == :closed ? @state.winner : @state.leader) || "—" %></dd></div>
+        <div><dt>入札数</dt><dd><%= @state.bid_count %>件（<%= @state.bidders.size %>人）</dd></div>
       </dl>
 
-      <% if live && @state[:status] == :open %>
-        <% if current_user == @state[:seller] %>
+      <% if live && @state.status == :open %>
+        <% if current_user == @state.seller %>
           <%= button_to "出品を終了する", close_auction_path(@auction_id), class: "btn btn--danger",
                         form: { onsubmit: "return confirm('終了しますか？')" } %>
         <% else %>
           <%= form_with url: auction_bids_path(@auction_id), class: "bid" do |f| %>
-            <%= f.number_field :amount, min: Auction.minimum_bid(@state), value: Auction.minimum_bid(@state), required: true, "aria-label": "入札額" %>
+            <%= f.number_field :amount, min: @state.minimum_bid, value: @state.minimum_bid, required: true, "aria-label": "入札額" %>
             <%= f.submit "入札する", class: "btn" %>
           <% end %>
-          <p class="muted">最低入札額 <%= yen(Auction.minimum_bid(@state)) %>（<%= yen(Auction::MIN_INCREMENT) %> 単位で上乗せ）</p>
+          <p class="muted">最低入札額 <%= yen(@state.minimum_bid) %>（<%= yen(Auction::MIN_INCREMENT) %> 単位で上乗せ）</p>
         <% end %>
       <% end %>
     </div>
 
     <p class="hint">
       <% if live %>
-        この状態は<strong>アクターから直接</strong>取得した最新のものです。一覧（読みモデル）への反映: v<%= @listing_version %> / v<%= @events.size %>
+        この状態はどこにも保存されていません。イベントストアの全イベントを集約に再生して作っています。一覧（読みモデル）への反映: v<%= @listing_version %> / v<%= @events.size %>
       <% else %>
-        過去の状態はどこにも保存されていません。イベントを <code>apply_event</code> で順に適用し直して作っています。
+        過去の状態も保存されていません。イベント1〜<%= @at %>を集約のイベントハンドラ（<code>on</code>）で順に当てはめ直して作っています。
       <% end %>
     </p>
   </section>

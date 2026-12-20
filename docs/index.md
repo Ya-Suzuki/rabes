@@ -7,32 +7,23 @@ description: Ruby 4.0 の Ractor で動くアクター型イベントソーシ�
 ---
 
 ```ruby
-class BankAccount < Rabes::PersistentActor
+class BankAccount < Rabes::Aggregate
   Deposit        = Data.define(:amount)
   MoneyDeposited = Data.define(:amount)
 
-  def initial_state = { balance: 0 }
-
-  # コマンド → イベント（判断）
-  def handle(command, state)
-    case command
-    in Deposit(amount:) then [:persist, MoneyDeposited[amount]]
-    end
+  def initialize
+    @balance = 0
   end
 
-  # イベント → 状態（純粋関数）
-  def apply_event(event, state)
-    case event
-    in MoneyDeposited(amount:)
-      state.merge(balance: state[:balance] + amount)
-    end
+  # コマンド → イベント（判断して apply するだけ。保存はシャードが行う）
+  command Deposit do |cmd|
+    apply MoneyDeposited[cmd.amount]
   end
 
-  def deposit(amount) = send_command_sync(Deposit[amount])
-  def balance = state[:balance]
+  # イベント → 状態（状態が変わるのはここだけ）
+  on(MoneyDeposited) { |event| @balance += event.amount }
 end
 
-account = BankAccount.new("account-123")
-account.deposit(1000)
-account.balance # => 1000（再起動しても、イベントから元どおり）
+account = BankAccount.ref("account-123")
+account.call(BankAccount::Deposit[1000]) # => 1（保存後のバージョン。再起動しても、イベントから元どおり）
 ```

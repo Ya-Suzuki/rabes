@@ -61,7 +61,7 @@ Without the reload handling, shards keep actors of the old classes, commands of 
 ## Things to watch
 
 {: .warning }
-`handle` and `apply_event` run inside a shard Ractor. Do not touch Active Record or global state there; use only the arguments.
+Aggregate handlers run inside a shard Ractor. Do not touch Active Record or global state there; use only the command or event and the aggregate's own state.
 
 - **Put aggregates in `app/aggregates/`**, and define their commands and events with `Data.define` inside the class
 - **Mind the query cache when waiting for read models**: inside requests and tests, the same SQL returns a cached result and appears never to change. Check inside `ActiveRecord::Base.uncached { ... }`

@@ -61,8 +61,10 @@ gem "rabes-rails"
 
 ### 1. Define an aggregate
 
+An aggregate receives commands, decides, and `apply`s the events that happened. Its state lives inside it and changes only in `initialize` and the event handlers (`on`). It does not save anything: the shard saves the applied events, acting as the repository.
+
 ```ruby
-class BankAccount < Rabes::PersistentActor
+class BankAccount < Rabes::Aggregate
   # Commands
   Deposit = Data.define(:amount)
   Withdraw = Data.define(:amount)
@@ -71,44 +73,25 @@ class BankAccount < Rabes::PersistentActor
   MoneyDeposited = Data.define(:amount)
   MoneyWithdrawn = Data.define(:amount)
 
-  def initial_state
-    { balance: 0 }
+  # Rejections
+  class InsufficientFunds < Rabes::Rejected; end
+
+  def initialize
+    @balance = 0
   end
 
-  def deposit(amount)
-    send_command_sync(Deposit[amount])
+  command Deposit do |cmd|
+    apply MoneyDeposited[cmd.amount]
   end
 
-  def withdraw(amount)
-    send_command_sync(Withdraw[amount])
+  command Withdraw do |cmd|
+    raise InsufficientFunds, "balance is #{@balance}" if @balance < cmd.amount
+
+    apply MoneyWithdrawn[cmd.amount]
   end
 
-  def balance
-    state[:balance]
-  end
-
-  def handle(command, state)
-    case command
-    in Deposit(amount:)
-      [:persist, MoneyDeposited[amount]]
-
-    in Withdraw(amount:)
-      if state[:balance] >= amount
-        [:persist, MoneyWithdrawn[amount]]
-      else
-        [:reject, :insufficient_funds]
-      end
-    end
-  end
-
-  def apply_event(event, state)
-    case event
-    in MoneyDeposited(amount:)
-      state.merge(balance: state[:balance] + amount)
-    in MoneyWithdrawn(amount:)
-      state.merge(balance: state[:balance] - amount)
-    end
-  end
+  on(MoneyDeposited) { |event| @balance += event.amount }
+  on(MoneyWithdrawn) { |event| @balance -= event.amount }
 end
 ```
 
@@ -139,16 +122,19 @@ end
 
 ### 3. Use it
 
-```ruby
-account = BankAccount.new("account-123")
-account.deposit(1000)
-account.withdraw(300)
-puts account.balance  # => 700
+From the outside you only hold a reference (`Rabes::Ref`) and send commands to it.
 
-# State is recovered after a restart
-recovered = BankAccount.new("account-123")
-puts recovered.balance  # => 700
+```ruby
+account = BankAccount.ref("account-123")
+account.call(BankAccount::Deposit[1000])  # => 1 (the stream version after saving)
+account.call(BankAccount::Withdraw[300])  # => 2
+account.call(BankAccount::Withdraw[5000]) # raises BankAccount::InsufficientFunds
+account.tell(BankAccount::Deposit[10])    # => nil (fire & forget)
 ```
+
+- `call` waits until the command is processed and returns the new stream version (the current version if nothing was applied). Like CQRS commands, it returns no data: read through read models built from events. The version lets you wait until a read model has caught up
+- A rejection is the `Rabes::Rejected` raised by the command handler, re-raised in the caller as is
+- State survives restarts: the aggregate is rebuilt from its snapshot and events when needed
 
 ### 4. Event handlers
 
@@ -163,20 +149,33 @@ Handlers are delivered at-most-once and only within the same process (if the pro
 
 ## Components
 
-### PersistentActor
+### Aggregate and Ref
 
-Defines an aggregate. An instance is a lightweight handle with no Ractor; commands are forwarded to a shard Ractor.
+`Rabes::Aggregate` defines an aggregate; `Rabes::Ref` refers to one (like Akka's `Behavior` and `EntityRef`). The aggregate instance lives only inside a shard Ractor and never leaves it. A ref holds just the class and the ID, and can only send commands.
 
 ```ruby
-class MyActor < Rabes::PersistentActor
-  def initial_state       # initial state
-  def handle(cmd, state)  # handle a command → [:persist, event, ...] | [:reject, reason] | [:noop]
-  def apply_event(e, s)   # apply an event → new state
+class MyAggregate < Rabes::Aggregate
+  def initialize                    # initial state (no arguments; `id` is available)
+  command(SomeCommand) { |cmd| ... } # decide → apply(event, ...) or raise a Rabes::Rejected
+  on(SomeEvent) { |event| ... }      # the only place where state changes
 end
+
+ref = MyAggregate.ref(id)
+ref.call(command)  # => version | raises the rejection, ActorCrashed, MailboxFull, ShardUnavailable
+ref.tell(command)  # => nil
 ```
 
-`send_command_sync` returns `[:ok, event]`, `[:rejected, reason]` or `[:noop]`.
-If `handle` or `apply_event` raises, the caller gets `Rabes::ActorCrashed`.
+- Command and event handlers run inside a shard Ractor, so their blocks are made shareable: they can use constants and the aggregate's own methods, but not local variables from outside the block
+- Sending a command the aggregate has no handler for raises `Rabes::UnknownCommand` in the caller, before it is sent
+- If a handler raises anything other than `Rabes::Rejected`, the caller gets `Rabes::ActorCrashed`
+
+Aggregates are plain objects, so you can test them without shards or a store: build one from past events, give it a command, and check the applied events.
+
+```ruby
+account = BankAccount.replay([BankAccount::MoneyDeposited[100]])  # given
+account.handle(BankAccount::Withdraw[30])                          # when
+account.pending_events # => [BankAccount::MoneyWithdrawn[30]]      # then
+```
 
 ### ActorSystem
 
@@ -189,7 +188,10 @@ Rabes.system.stats
 
 # You can also create one explicitly
 system = Rabes::ActorSystem.new(event_store: store, shard_count: 2)
-account = BankAccount.new("account-123", system: system)
+account = BankAccount.ref("account-123", system: system)
+
+# For tests and debugging: a copy of the aggregate (not for application reads)
+system.peek(BankAccount, "account-123")
 ```
 
 The default `Rabes.system` starts on the first command.
@@ -198,7 +200,7 @@ The default `Rabes.system` starts on the first command.
 
 Each actor has its own mailbox. A shard takes turns among actors with pending messages, processing up to `throughput` messages for each (the same approach as Akka's dispatcher). Even if one actor has a large backlog, other actors on the same shard get a turn every `throughput` messages. Messages to the same actor are always processed in arrival order.
 
-With `mailbox_capacity` set, an actor whose queue reaches that size stops accepting new messages: `send_command_sync` raises `Rabes::MailboxFull`, and `send_command` warns and drops the message. Instead of growing memory when processing falls behind, the sender learns that the system is overloaded.
+With `mailbox_capacity` set, an actor whose queue reaches that size stops accepting new messages: `Ref#call` raises `Rabes::MailboxFull`, and `Ref#tell` warns and drops the message. Instead of growing memory when processing falls behind, the sender learns that the system is overloaded.
 
 ### Rebalancing
 
@@ -222,23 +224,20 @@ system.shard_index("BankAccount-123")  # => 2
 
 ### Messaging between actors
 
-Inside `handle`, you can create a handle for another actor and send it an asynchronous command.
+Inside a command handler, you can send an asynchronous command to another aggregate through its ref.
 
 ```ruby
-def deposit_later(amount) = send_command(Deposit[amount])
+command Transfer do |cmd|
+  raise InsufficientFunds if @balance < cmd.amount
 
-def handle(command, state)
-  case command
-  in Transfer(to:, amount:)
-    Account.new(to).deposit_later(amount)
-    [:persist, MoneyTransferred[to, amount]]
-  end
+  Account.ref(cmd.to).tell(Deposit[cmd.amount])
+  apply MoneyTransferred[cmd.to, cmd.amount]
 end
 ```
 
-- Messages are sent after the command's events are persisted. If the command raises, nothing is sent
+- Messages are sent after the command's events are persisted. If the command is rejected or raises, nothing is sent
 - Delivery is at-most-once. Messages are lost if the process dies right after persisting, so do integrations that must arrive in an event handler (`Rabes.subscribe`)
-- You cannot wait for a reply inside `handle` (`send_command_sync` / `state`)
+- You cannot wait for a reply inside a command handler (`Ref#call`)
 
 ### EventStore
 
@@ -254,14 +253,15 @@ Persists events. Appends use optimistic locking with an expected version; on a c
 As events accumulate, replaying all of them on every recovery (after passivation, a restart or rebalancing) gets expensive. Rabes saves the actor's state every `snapshot_every` events and, on recovery, replays only the events after it.
 
 ```ruby
-class Ledger < Rabes::PersistentActor
+class Ledger < Rabes::Aggregate
   snapshot_every 500    # a different interval for this class only (nil disables)
-  snapshot_schema 2     # bump when the shape of state or the meaning of apply_event changes
+  snapshot_schema 2     # bump when the shape of state or the meaning of an event handler changes
 end
 ```
 
 - Only the latest snapshot is kept per stream. Events are never deleted
 - Old snapshots with a different `snapshot_schema` are ignored and rebuilt by replaying events
+- A snapshot holds the aggregate's instance variables. When restoring, `initialize` runs first, so instance variables added later keep their initial values
 - In PostgreSQL, snapshots are stored in the `rabes_snapshots` table (created by `Postgres.create_schema`). State is saved with Marshal, so it must be Marshal-able
 
 ### Passivation
@@ -269,19 +269,19 @@ end
 An actor's in-memory state is released after `passivate_after` seconds of idleness, or when a shard holds more than `max_actors_per_shard` actors. It is recovered from events on the next command.
 
 ```ruby
-account.stop  # release explicitly
+Rabes.system.passivate(BankAccount, "account-123")  # release explicitly
 ```
 
 ### Failure handling
 
 | Level | Trigger | Behavior |
 |-------|---------|----------|
-| Actor | `handle` / `apply_event` raises | Only that actor's state is discarded. Other actors on the same shard are unaffected |
+| Actor | A handler raises (other than `Rabes::Rejected`) | Only that actor's state is discarded. Other actors on the same shard are unaffected |
 | Shard | A shard Ractor dies | `Supervisor` restarts it (by default up to 3 times in 60 seconds). Actors are recovered as needed |
 
 ### EventBus
 
-Calls handlers on a thread in the main Ractor after events are persisted. Handlers are also called for asynchronous commands (`send_command`).
+Calls handlers on a thread in the main Ractor after events are persisted. Handlers are also called for asynchronous commands (`Ref#tell`).
 
 ```ruby
 Rabes.subscribe(SomeEvent) { |event, metadata| ... }
@@ -337,7 +337,7 @@ Run with `cd rabes-core && ruby examples/<file>`. Only `postgres_demo.rb` needs 
 ## Architecture
 
 ```
- BankAccount.new(id)          handle (no Ractor)
+ BankAccount.ref(id)          ref (no Ractor)
         │ command
         ▼
 ┌──────────────────────────────────────────────┐
@@ -347,8 +347,8 @@ Run with `cd rabes-core && ruby examples/<file>`. Only `postgres_demo.rb` needs 
 ┌────────────────┐     ┌────────────────┐
 │ Shard (Ractor) │     │ Shard (Ractor) │  … one per core (watched by Supervisor)
 │ actors = {     │     │ actors = {     │
-│  id => state,  │     │  id => state,  │  ← actors are entries here
-│  id => state } │     │  id => state } │
+│  id => aggr,   │     │  id => aggr,   │  ← aggregates are entries here
+│  id => aggr }  │     │  id => aggr }  │
 │ Journal        │     │ Journal        │
 └───┬────────┬───┘     └───┬────────┬───┘
     │        │ append(expected_version)
@@ -390,7 +390,7 @@ What rabes-rails does for you:
 
 Things to keep in mind:
 
-- `handle` / `apply_event` run inside a shard Ractor. Use only their arguments; don't touch ActiveRecord or global state
+- Command and event handlers run inside a shard Ractor. Use only the command or event and the aggregate's own state; don't touch ActiveRecord or global state
 - When a request or test waits for a read model to update, watch out for the query cache (the same SQL returns a cached result and seems never to change). Check inside `ActiveRecord::Base.uncached`
 - Rebalancing works only between shards in one process (actors are not moved across processes)
 - Each process has its own shard Ractors. In Puma cluster mode, each worker has an independent ActorSystem

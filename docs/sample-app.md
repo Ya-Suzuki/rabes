@@ -36,21 +36,21 @@ bin/rails auction:bidding_war     # 20人 × 10回、同じ出品に同時に入
 ```
 
 ```
-入札 200件（1670件/秒）
-  受理: 36件
-  拒否: 164件（最低入札額に届いていません）
+入札 200件（542件/秒）
+  受理: 78件
+  拒否: 122件（最低入札額に届いていません）
 
 確認
   受理した入札 = 記録された入札イベント: OK
   入札額は常に前の最高額 + 100円以上: OK
-  現在価格 = 受理した最高額（6300円）: OK
+  最後の入札 = 受理した最高額（19700円）: OK
 ```
 
-各スレッドは「今の価格を見て、それより高い額で入札」しますが、見てから届くまでの間に他の人の入札が先に処理されます。アクターが1件ずつ判断するので、古い価格を見て出した入札は正しく拒否されます。アプリ側にロックはありません。
+各スレッドは「イベントストアで今の価格を見て、それより高い額で入札」しますが、見てから届くまでの間に他の人の入札が先に処理されます。アクターが1件ずつ判断するので、古い価格を見て出した入札は正しく拒否されます。アプリ側にロックはありません。
 
 ## タイムトラベル
 
-出品の詳細画面には、その出品のイベントがすべて並びます。行をクリックすると、その時点の状態を表示します。過去の状態はどこにも保存しておらず、イベントを `apply_event` で順に適用し直して作っています。
+出品の詳細画面には、その出品のイベントがすべて並びます。行をクリックすると、その時点の状態を表示します。過去の状態はどこにも保存しておらず、イベントを集約に順に再生し直して作っています（`Auction.replay`）。
 
 ## 読みモデル
 
@@ -67,19 +67,19 @@ Rabes のイベント配送は at-most-once ですが、この形にすれば読
 
 ## 集約のテスト
 
-`handle` / `apply_event` は純粋関数なので、「過去のイベント + コマンド → 新しいイベント」の形で、DB もアクターも使わずにテストできます。
+集約は apply したイベントを溜めるだけで保存しないので、「過去のイベント + コマンド → 新しいイベント」の形で、DB もアクターも使わずにテストできます。
 
 ```ruby
 def decide(given, command)
-  actor = Auction.behavior("test")
-  state = given.reduce(actor.initial_state) { |s, event| actor.apply_event(event, s) }
-  actor.handle(command, state)
+  auction = Auction.replay(given)
+  auction.handle(command)
+  auction.pending_events
 end
 
 test "即決価格以上の入札は、入札と終了の2つのイベントになる" do
   given = [Auction::Opened["カメラ", "alice", 1000, 3000]]
 
-  assert_equal [:persist, Auction::BidPlaced["bob", 3000], Auction::Closed["bob", 3000, "buyout"]],
+  assert_equal [Auction::BidPlaced["bob", 3000], Auction::Closed["bob", 3000, "buyout"]],
                decide(given, Auction::PlaceBid["bob", 9999])
 end
 ```

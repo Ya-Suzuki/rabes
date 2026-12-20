@@ -17,10 +17,17 @@ namespace :auction do
     per_thread = Integer(ENV.fetch("BIDS", 10))
 
     id = ENV["AUCTION_ID"] || SecureRandom.alphanumeric(8).downcase.tap do |new_id|
-      Auction.new(new_id).open(title: "競り合いデモ", seller: "auctioneer", starting_price: 1000)
+      Auction.ref(new_id).call(Auction::Open["競り合いデモ", "auctioneer", 1000, nil])
     end
-    auction = Auction.new(id)
-    before = StoredEvent.for_stream(auction.stream_id).count
+    auction = Auction.ref(id)
+    stream = StoredEvent.for_stream(auction.stream_id)
+    before = stream.count
+    # 今の最低入札額。イベントストアの最後の入札（無ければ出品）イベントから求める
+    starting_price = stream.where(event_type: Auction::Opened.name).first.event.starting_price
+    minimum_bid = lambda do
+      last_bid = StoredEvent.uncached { stream.where(event_type: Auction::BidPlaced.name).last }
+      last_bid ? last_bid.event.amount + Auction::MIN_INCREMENT : starting_price
+    end
 
     puts "#{threads}人が #{per_thread}回ずつ、同じ出品（#{id}）に同時に入札します..."
     started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
@@ -31,16 +38,19 @@ namespace :auction do
         per_thread.times.map do
           # 最新の価格を見てから入札する。見てから入札が届くまでの間に、他の人の入札が
           # 先に処理されているかもしれない。その判断はアクターが1件ずつ行う
-          amount = Auction.minimum_bid(auction.state) + rand(0..3) * Auction::MIN_INCREMENT
-          [amount, auction.bid(bidder, amount)]
+          amount = minimum_bid.call + rand(0..3) * Auction::MIN_INCREMENT
+          auction.call(Auction::PlaceBid[bidder, amount])
+          [amount, :ok]
+        rescue Auction::Refused => e
+          [amount, e.reason]
         end
       end
     end.flat_map(&:value)
 
     elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
-    accepted = results.filter_map { |amount, result| amount if result.first == :ok }
-    rejected = results.filter_map { |_, result| result.last if result.first == :rejected }.tally
-    bids = StoredEvent.for_stream(auction.stream_id).offset(before).map(&:event).grep(Auction::BidPlaced)
+    accepted = results.filter_map { |amount, result| amount if result == :ok }
+    rejected = results.filter_map { |_, result| result unless result == :ok }.tally
+    bids = stream.offset(before).map(&:event).grep(Auction::BidPlaced)
     increasing = bids.map(&:amount).each_cons(2).all? { |a, b| b >= a + Auction::MIN_INCREMENT }
 
     puts
@@ -51,7 +61,7 @@ namespace :auction do
     puts "確認"
     puts "  受理した入札 = 記録された入札イベント: #{accepted.sort == bids.map(&:amount) ? 'OK' : 'NG'}"
     puts "  入札額は常に前の最高額 + #{Auction::MIN_INCREMENT}円以上: #{increasing ? 'OK' : 'NG'}"
-    puts "  現在価格 = 受理した最高額（#{accepted.max}円）: #{auction.state[:price] == accepted.max ? 'OK' : 'NG'}"
+    puts "  最後の入札 = 受理した最高額（#{accepted.max}円）: #{bids.last&.amount == accepted.max ? 'OK' : 'NG'}"
     puts
     puts "画面で見る: http://localhost:3000/auctions/#{id}"
   end

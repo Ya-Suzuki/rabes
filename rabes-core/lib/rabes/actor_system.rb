@@ -76,16 +76,19 @@ module Rabes
       @timers << start_rebalancer if rebalance && shard_count > 1
     end
 
-    # コマンドを送って結果を待つ
-    #   => [:ok, event] | [:rejected, reason] | [:noop]
-    # handle / apply_event が例外を投げたら ActorCrashed、
-    # アクターのメールボックスが満杯なら MailboxFull
+    # コマンドを送って処理が済むまで待つ。保存後のストリームのバージョンを返す。
+    # 集約が拒否したらその Rejected を raise する。ハンドラが他の例外を投げたら
+    # ActorCrashed、アクターのメールボックスが満杯なら MailboxFull
     def ask(actor_class, id, command)
       stream_id = actor_class.stream_id(id)
 
       case call(stream_id) { |port| [:command, actor_class, id, stream_id, command, port] }
-      in [:ok | :rejected | :noop, *] => result
-        result
+      in [:ok, version]
+        version
+      in [:rejected, error]
+        raise error
+      in [:rejected_as, error_class, message]
+        raise Rejected, "#{error_class}: #{message}"
       in [:conflict, message]
         raise ConcurrencyError, message
       in [:crashed, error_class, message]
@@ -104,12 +107,14 @@ module Rabes
       raise ShardUnavailable, "shard for #{stream_id} is not running"
     end
 
-    def state_of(actor_class, id)
+    # 集約のコピーを返す。テストやデバッグで状態を確かめるためのもので、アプリケーションの
+    # 読み出しには使わない（読み出しはイベントを購読して作る読みモデルで行う）
+    def peek(actor_class, id)
       stream_id = actor_class.stream_id(id)
 
-      case call(stream_id) { |port| [:get_state, actor_class, id, stream_id, port] }
-      in [:ok, state]
-        state
+      case call(stream_id) { |port| [:peek, actor_class, id, stream_id, port] }
+      in [:ok, aggregate]
+        aggregate
       in [:crashed, error_class, message]
         raise ActorCrashed, "#{stream_id}: #{error_class}: #{message}"
       end
