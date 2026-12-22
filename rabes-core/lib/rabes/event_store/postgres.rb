@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "pg"
+require "zlib"
 require_relative "base"
 
 module Rabes
@@ -33,15 +34,62 @@ module Rabes
         );
       SQL
 
+      # クラスタでだけ使う。締め出したノードの記録
+      FENCE_SCHEMA = <<~SQL
+        CREATE TABLE IF NOT EXISTS rabes_fences (
+          node_id UUID PRIMARY KEY,
+          created_at TIMESTAMPTZ DEFAULT NOW()
+        );
+      SQL
+
+      # ノードの接続が持つ advisory lock の、1つ目のキー（2つ目はノードごと）
+      FENCE_KEY = 0x7ABE5
+      EVICT_TIMEOUT = 1.0
+
       Connector = Data.define(:connection_string, :options) do
-        def connect
-          Journal.new(connection_string ? PG.connect(connection_string) : PG.connect(**options))
+        # node_id: クラスタのノードとしてつなぐ。締め出されていたら Fenced
+        def connect(node_id = nil)
+          Journal.new(open, node_id)
         end
+
+        # node_id の接続を全部切る。戻った後に、そのノードの書き込みが残ることはない。
+        #
+        # ノードの接続は共有ロックを持ち続けているので、排他ロックが取れたら1本も
+        # 残っていない。つなぎ直しは、先に書いておく記録を見て失敗する
+        def evict(node_id)
+          conn = open
+          conn.exec_params("INSERT INTO rabes_fences (node_id) VALUES ($1::uuid) ON CONFLICT DO NOTHING", [node_id])
+
+          keys = [FENCE_KEY, Journal.fence_key(node_id)]
+          deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + EVICT_TIMEOUT
+          until conn.exec_params("SELECT pg_try_advisory_lock($1::int, $2::int)", keys).getvalue(0, 0) == "t"
+            raise Error, "could not evict node #{node_id}" if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
+
+            conn.exec_params(<<~SQL, keys)
+              SELECT pg_terminate_backend(pid) FROM pg_locks
+              WHERE locktype = 'advisory' AND mode = 'ShareLock' AND granted AND objsubid = 2
+                AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+                AND classid = $1::int::oid AND objid = $2::int::oid
+            SQL
+            sleep 0.01
+          end
+        ensure
+          conn&.close
+        end
+
+        private
+
+        def open = connection_string ? PG.connect(connection_string) : PG.connect(**options)
       end
 
       class Journal
-        def initialize(conn)
+        # 他のノードと重なっても、切られた接続がつなぎ直すだけで害は無い
+        def self.fence_key(node_id) = Zlib.crc32(node_id) >> 1
+
+        def initialize(conn, node_id = nil)
           @conn = conn
+          @node_id = node_id
+          fence if node_id
         end
 
         # 複数イベントを1文（=1トランザクション）で書く
@@ -133,7 +181,19 @@ module Rabes
         rescue PG::ConnectionBad, PG::UnableToSend
           # 接続が切れていたら張り直す。今回のコマンドは失敗させ、次から復帰する
           @conn.reset
+          fence if @node_id
           raise
+        end
+
+        # 共有ロックを取ってから記録を見る。順序が逆だと、その間に締め出されたのを見落とす。
+        # 待たずに試すのは、締め出す側がロックを持っていたら諦めるため
+        def fence
+          locked = @conn.exec_params("SELECT pg_try_advisory_lock_shared($1::int, $2::int)",
+                                     [FENCE_KEY, self.class.fence_key(@node_id)]).getvalue(0, 0) == "t"
+          return if locked && @conn.exec_params("SELECT 1 FROM rabes_fences WHERE node_id = $1::uuid", [@node_id]).ntuples.zero?
+
+          @conn.close
+          raise Fenced, "node #{@node_id} was evicted"
         end
       end
 

@@ -28,6 +28,7 @@ bundle exec rspec
 docker compose up -d
 bundle exec rspec spec/rabes/event_store/postgres_spec.rb
 ruby examples/postgres_demo.rb
+bundle exec ruby spec/cluster/chaos.rb   # クラスタの試験（プロセスを落とす・止める。約20秒）
 ```
 
 ```bash
@@ -59,6 +60,7 @@ bin/rails server
 | `actor_system.rb` | シャードRactorの起動、ルーティング（ホーム + 移動済みアクターの表）、返信待ちの管理、アクター間メッセージの配送、リバランス |
 | `shard.rb` | シャードRactor本体。集約のリポジトリも兼ねる。アクターごとのメールボックスとスケジューリング、集約の復元・コマンド処理・保存・Passivation（アイドル/LRU）・アクター単位のクラッシュ処理 |
 | `supervisor.rb` | Ractor#monitorでシャードRactorの異常終了を検知して再起動 |
+| `cluster.rb` / `cluster/` | 複数プロセスでの分担（実装中、段階1まで）。`Membership` が専用Ractorで期限を延ばし、`Postgres` が担当の表を持つ |
 | `event_store/base.rb` | EventStore共通API、`Serialization` |
 | `event_store/memory.rb` | テスト用のインメモリEventStore |
 | `event_store/postgres.rb` | 本番用PostgreSQL EventStore（Journalごとに1コネクション） |
@@ -127,6 +129,14 @@ EventBus (Main Thread) → subscribers
 - 「送り先を調べて送る」と「ルートの切り替え」は同じロック（`ActorSystem#@lock`）の中で行う。これが崩れると順序が入れ替わる
 - 移動中にシャードが落ちた場合: 移動元が落ちたらメインが移動先の保留を解く。移動先が落ちたら移動元が待っている呼び出しを `ShardUnavailable` で起こす
 - 状態そのものは運ばない。移動先がイベントから復元する（万一2つのシャードが同じアクターを処理しても、楽観ロックが整合性を守る）
+
+### クラスタ（実装中）
+
+- 設計は `design/cluster-sharding.md`。`ActorSystem.new(cluster: Rabes::Cluster::Postgres.connector)` で有効になる。担当でない集約は `NotOwner`（転送はまだ無い）ので、README やドキュメントサイトにはまだ書かない
+- 拒否・イベントなしの返事は、シャードが期限（`Lease#deadline`）を見てから返す。ストアには確かめに行かない（遅くなるため）
+- 保存は、締め出し（`evict`）で古い担当の接続ごと止める。保存ごとの確認はしない。楽観ロックはその下で必ず働く
+- コーディネータ（誰が担当か）は差し替えられる形を保つ。`Membership` と `Shard` に PostgreSQL のことを書かない
+- 変更したら `ruby spec/cluster/chaos.rb`（実プロセスを落とす・止める試験）も通す
 
 ### EventStoreとJournal
 

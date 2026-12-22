@@ -30,14 +30,25 @@ module Rabes
 
     # snapshot_every: 何イベントごとに状態のスナップショットを保存するか。nil で保存しない
     # rebalance: false でリバランスしない
+    # cluster: Cluster::Postgres.connector など。複数のプロセスで集約を分担する。
+    #   担当でない集約へのコマンドは NotOwner になる（担当への転送はまだ無い）
     def initialize(event_store:, shard_count: Etc.nprocessors, passivate_after: 300,
                    max_actors_per_shard: 10_000, throughput: 5, mailbox_capacity: nil,
                    snapshot_every: 100,
                    rebalance: true,
                    max_restarts: 3, within: 60,
+                   cluster: nil, cluster_timing: Cluster::TIMING,
                    publisher_port: Rabes.publisher_port)
       @event_store = event_store
       @shard_count = shard_count
+
+      connector = event_store.connector
+      if cluster && !connector.respond_to?(:evict)
+        raise ArgumentError, "#{event_store.class} cannot be used in a cluster"
+      end
+
+      # 参加できなければここで例外になる（スレッドやシャードを作る前）
+      @membership = cluster && Cluster::Membership.start(cluster, connector, address: "", timing: cluster_timing)
 
       # ルーティングに関わる状態はすべてこのロックで守る。「送り先を調べて送る」を
       # ロックの中で行うので、アクターの移動と送信の順序が入れ替わらない
@@ -60,13 +71,14 @@ module Rabes
       router_port = @router_port
       @router = Thread.new { route_messages }
 
-      connector = event_store.connector
       shard_count.times do |index|
         @supervisor.supervise(index) do
-          Shard.spawn(index, connector, publisher_port, router_port,
-                      passivate_after: passivate_after, max_actors: max_actors_per_shard,
-                      throughput: throughput, mailbox_capacity: mailbox_capacity,
-                      snapshot_every: snapshot_every)
+          shard = Shard.spawn(index, connector, publisher_port, router_port,
+                              passivate_after: passivate_after, max_actors: max_actors_per_shard,
+                              throughput: throughput, mailbox_capacity: mailbox_capacity,
+                              snapshot_every: snapshot_every, clustered: !cluster.nil?)
+          @membership&.send([:shard, index, shard])
+          shard
         end
       end
 
@@ -199,6 +211,8 @@ module Rabes
         nil
       end
 
+      leave_cluster if @membership
+
       @supervisor.stop
       @router_port.send([:stop])
       @router.join
@@ -212,10 +226,25 @@ module Rabes
 
     # リバランスで移されていないときのシャード
     def home_index(stream_id)
-      Zlib.crc32(stream_id) % shard_count
+      hash = Zlib.crc32(stream_id)
+      # クラスタでは下の桁がスロットで決まってしまうので、残りの桁で分ける
+      hash /= Cluster::SLOTS if @membership
+      hash % shard_count
     end
 
     private
+
+    # シャードが止まった後に呼ぶ。担当を空けるので、他のノードは期限切れを待たずに引き取れる
+    def leave_cluster
+      port = Ractor::Port.new
+      @membership.send([:leave, port])
+      port.receive
+      @membership.join
+    rescue Ractor::Error
+      nil
+    ensure
+      port.close
+    end
 
     # --- 以下2つは @lock を持った状態で呼ぶ ---
 
@@ -246,6 +275,8 @@ module Rabes
         raise ShardUnavailable, "shard crashed while processing the request"
       in [:mailbox_full, stream_id]
         raise MailboxFull, "#{stream_id}: mailbox is full"
+      in [:not_owner, stream_id]
+        raise NotOwner, "#{stream_id} is not owned by this node"
       in reply
         reply
       end
