@@ -23,10 +23,24 @@ The event store is where events are kept. Each shard Ractor gets its own journal
 
 Every append carries an expectation: "this stream is at version N". In PostgreSQL, `UNIQUE(stream_id, position)` detects a mismatch.
 
-On a mismatch (another process wrote first), the shard drops the in-memory state, rebuilds it from the latest events and decides the command again (up to three times). So several processes, such as Puma workers, can write to the same aggregate safely.
+On a mismatch (another process wrote first), the shard drops the in-memory state, rebuilds it from the latest events and decides the command again (up to three times). Conflicting events are never saved.
 
-{: .note }
-An actor in memory is not a single-writer guarantee; it is a cached state plus in-process ordering. Correctness comes from optimistic locking.
+{: .warning }
+Optimistic locking is essential and cannot be turned off. Even if each aggregate normally lives in one place, two copies can exist for a moment, for example during a deploy, and only the lock protects the events then. But it only stops conflicting events from being saved, so handle each aggregate in one process only.
+
+## One aggregate, one process
+
+Within a process, an aggregate lives in exactly one shard. Across processes there is no such guarantee: if two processes send commands to the same aggregate, each builds its own state in memory.
+
+Optimistic locking only works when events are saved. A rejection saves nothing, so a process that has not seen events written elsewhere can decide on old state and reject a command that should be accepted. This lasts until that aggregate next tries to save or leaves memory.
+
+Check that an aggregate cannot end up in several processes when:
+
+- Puma has two or more workers, or you run two or more servers
+- Other processes, such as jobs or rake tasks, also send commands
+- Old and new processes overlap during a deploy
+
+The simplest setup is to accept commands in one process. Shards still handle them in parallel on several cores. If you need several processes, route commands so that the same ID always reaches the same process. Rabes cannot place aggregates across processes yet (what Akka calls Cluster Sharding).
 
 ## Snapshots
 

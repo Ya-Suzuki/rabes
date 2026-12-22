@@ -133,7 +133,8 @@ EventBus (Main Thread) → subscribers
 - EventStoreは `connector`（shareable）を公開し、各シャードRactorが `connector.connect` で自分専用のJournalを持つ
 - `journal.append(stream_id, expected_version, events)` はバージョンが食い違うと `ConcurrencyError`
 - version = ストリーム内のイベント数。PostgreSQLでは `UNIQUE(stream_id, position)` が競合を検出する
-- 競合時、シャードはキャッシュした状態を捨て、読み直してコマンドを判定し直す（複数プロセスから書いても整合する）
+- 競合時、シャードはキャッシュした状態を捨て、読み直してコマンドを判定し直す
+- 前提: 1つの集約は1つのプロセスだけで扱う。プロセスをまたいで置き場所を1つにする仕組みは無い。楽観ロックは必須（デプロイ中など一時的に2か所にできたとき、イベントを守るのはこれだけ）だが、防げるのは食い違ったイベントの保存だけ。拒否は保存しないので競合に気づけず、複数プロセスで触ると古い状態のまま拒否することがある。拒否のたびにストアを確かめる案は、拒否が多いと2.6倍ほど遅くなるため採らない
 
 ### スナップショット
 

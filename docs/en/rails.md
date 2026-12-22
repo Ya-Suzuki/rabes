@@ -55,7 +55,8 @@ Without the reload handling, shards keep actors of the old classes, commands of 
 ## In production
 
 - Each process has its own shard Ractors. In Puma's cluster mode every worker gets an independent actor system (it starts on the first command, so after the fork)
-- Concurrent writes from different workers are detected by [optimistic locking](concepts/persistence.html#optimistic-locking) and retried, so streams stay consistent
+- [Handle each aggregate in one process](concepts/persistence.html#one-aggregate-one-process). The simplest way is to run Puma as a single process (do not set `WEB_CONCURRENCY` to 2 or more). Shards still handle commands on several cores, but Rails work such as rendering is limited to one core
+- Jobs, rake tasks and the console are separate processes. Do not send commands from them to aggregates the running app is using
 - Each process opens `shard_count + 1` PostgreSQL connections, on top of Active Record's pool
 
 ## Things to watch
