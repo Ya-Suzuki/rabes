@@ -79,6 +79,13 @@ module Rabes
         JSON.parse(body.force_encoding(Encoding::UTF_8)) if body && body.bytesize == size
       end
 
+      # もう送らない。相手が閉じるまで受け取れる
+      def finish_writing
+        @socket.close_write
+      rescue IOError, SystemCallError
+        nil
+      end
+
       def close
         @socket.close
       rescue IOError

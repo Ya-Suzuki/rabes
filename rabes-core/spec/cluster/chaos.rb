@@ -8,6 +8,7 @@
 #   - 古い状態で判断して、受け付けられるコマンドを拒否する
 #
 #   ruby spec/cluster/chaos.rb            # SECONDS=20 NODES=3 で変えられる
+#   ruby spec/cluster/chaos.rb deploy     # 正常な停止と起動だけを繰り返す。失敗も0件のはず
 #
 # 誤った拒否の見つけ方: 送る直前にストアのイベント数 n を読み、「n 件以上あるはず」という
 # コマンド（AtLeast）を送る。最新の状態で判断していれば、拒否されることはない。
@@ -37,15 +38,21 @@ CLUSTER = Rabes::Cluster::Options.new(coordinator: Rabes::Cluster::Postgres.conn
 OPTIONS = Rabes.configuration.postgres_options
 IDS = Array.new(60) { |i| "#{Process.pid}-#{i}" }
 
+DEPLOY = ARGV.first == "deploy"
+
 def node(log_path)
+  finished = false
+  trap(:TERM) { finished = true }
   $stderr.reopen("#{log_path}.err", "a")
   log = File.open(log_path, "a")
   system = Rabes::ActorSystem.new(event_store: Rabes::EventStore::Postgres.new, shard_count: 2,
                                   cluster: CLUSTER)
-  Array.new(4) do
+  threads = Array.new(4) do
     Thread.new do
       db = PG.connect(**OPTIONS)
       loop do
+        break if finished
+
         id = IDS.sample
         ref = Ledger.ref(id, system: system)
         size = db.exec_params("SELECT COUNT(*) FROM rabes_events WHERE stream_id = $1", ["Ledger-#{id}"]).getvalue(0, 0).to_i
@@ -64,7 +71,10 @@ def node(log_path)
         db.reset rescue nil # rubocop:disable Style/RescueModifier
       end
     end
-  end.each(&:join)
+  end
+  threads.each(&:join)
+  # 自分は送り終えた後、他のノードから届くコマンドを受けながら止まる（Pumaの停止と同じ）
+  system.stop
 end
 
 Rabes::EventStore::Postgres.create_schema(**OPTIONS)
@@ -74,7 +84,10 @@ db.exec("DELETE FROM rabes_nodes; UPDATE rabes_slots SET node_id = NULL")
 
 Dir.mktmpdir do |dir|
   spawn_node = lambda do |i|
-    fork { node(File.join(dir, "node#{i}.log")) }
+    fork do
+      node(File.join(dir, "node#{i}.log"))
+      exit!(0) # 親から受け継いだDBの接続を閉じない
+    end
   end
   pids = Array.new(NODES) { |i| spawn_node.call(i) }
   chaos = Hash.new(0)
@@ -83,9 +96,13 @@ Dir.mktmpdir do |dir|
   sleep 1.5
   while Process.clock_gettime(Process::CLOCK_MONOTONIC) < finish
     i = rand(NODES)
-    action = %i[kill pause pause disconnect].sample
+    action = DEPLOY ? :restart : %i[kill pause pause disconnect].sample
     chaos[action] += 1
     case action
+    when :restart
+      Process.kill(:TERM, pids[i])
+      Process.wait(pids[i])
+      pids[i] = spawn_node.call(i)
     when :kill
       Process.kill(:KILL, pids[i])
       Process.wait(pids[i])
@@ -100,7 +117,7 @@ Dir.mktmpdir do |dir|
     end
     sleep rand(0.1..0.6)
   end
-  pids.each { |pid| Process.kill(:KILL, pid) }
+  pids.each { |pid| Process.kill(DEPLOY ? :TERM : :KILL, pid) }
   pids.each { |pid| Process.wait(pid) }
   sleep 0.2 # 送信済みのINSERTが終わるのを待つ
 
@@ -121,6 +138,7 @@ Dir.mktmpdir do |dir|
   puts "消えたイベントのある集約: #{lost} / 2回処理された集約: #{twice} / 番号の抜けた集約: #{gaps} / 誤った拒否: #{stale.size}"
   puts Dir[File.join(dir, "*.err")].flat_map { |path| File.readlines(path) }.map { |l| l.gsub(/\h{8}-[\h-]+/, "ID")[0, 110] }.tally.sort_by { |_, n| -n }.first(8).map { |l, n| "#{n}x #{l}" } if ENV["VERBOSE"]
   ok = lost.zero? && twice.zero? && gaps.zero? && stale.empty? && added.any?
+  ok &&= lines.none? { |line| line.start_with?("error", "not_owner") } if DEPLOY
   puts ok ? "OK" : "NG"
   exit(ok)
 end

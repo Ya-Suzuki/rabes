@@ -5,6 +5,8 @@ module Rabes
     # コマンドを担当のノードに届ける。担当の表は Membership から届いたものを使い、
     # 送るたびにコーディネータへ聞きには行かない
     class Router
+      attr_reader :wait
+
       # membership: 表の読み直しを頼む相手
       # local: ->(actor_class, id, command) 自分のシャードで処理する。担当でなければ NotOwner
       def initialize(address:, client:, membership:, wait:, local:)
@@ -15,16 +17,44 @@ module Rabes
         @local = local
         @owners = [].freeze # スロット => 担当の address | nil
         @lock = Mutex.new
+        @changed = ConditionVariable.new # 担当の表が変わった
         @tells = {} # スロット => 順番に送る tell。空になったら消す
+        # 譲っている途中のスロット => [シャードから返ってきた分, 止めている分]
+        @held = {}
       end
 
-      def update(owners, members)
-        @owners = owners
-        @client.keep_only(members)
+      # 新しい担当の表。担当が決まったスロットは、止めていた送信を再開する
+      def update(owners)
+        @lock.synchronize do
+          @owners = owners
+          @held.keys.select { |slot| owners[slot] }.each do |slot|
+            @held.delete(slot).flatten(1).each { |message| enqueue(slot, message) }
+          end
+          @changed.broadcast
+        end
       end
 
-      # 返信をシャードと同じ形で返す。担当が替わる途中なら wait 秒まで待つ
+      # スロットを譲る準備。これより後の送信は、新しい担当が決まるまで止める
+      def hold(slots)
+        @lock.synchronize do
+          @owners = @owners.dup
+          slots.each do |slot|
+            @owners[slot] = nil
+            @held[slot] ||= [[], []] unless @tells.key?(slot)
+          end
+        end
+      end
+
+      def local?(stream_id) = @lock.synchronize { @owners[Cluster.slot(stream_id)] == @address }
+
+      # 返信をシャードと同じ形で返す。先に送った tell があれば、それが済んでから送る
       def ask(actor_class, id, command)
+        wait_for_tells(Cluster.slot(actor_class.stream_id(id)))
+        request(actor_class, id, command)
+      end
+
+      # 担当が替わる途中なら wait 秒まで待つ
+      def request(actor_class, id, command)
         slot = Cluster.slot(actor_class.stream_id(id))
         give_up = Cluster.now + @wait
         pause = 0.01
@@ -41,8 +71,8 @@ module Rabes
         rescue NotOwner, Connection::Refused => e # どちらも処理されていないので、送り直してよい
           raise e.is_a?(NotOwner) ? e : ShardUnavailable.new(e.message) if Cluster.now >= give_up
 
-          request_refresh
-          sleep pause
+          refresh
+          @lock.synchronize { @changed.wait(@lock, pause) }
           pause = [pause * 2, 0.2].min
           retry
         end
@@ -53,7 +83,7 @@ module Rabes
       def local_tell?(actor_class, id, command)
         slot = Cluster.slot(actor_class.stream_id(id))
         @lock.synchronize do
-          return true if !@tells.key?(slot) && @owners[slot] == @address
+          return true if !@tells.key?(slot) && !@held.key?(slot) && @owners[slot] == @address
 
           enqueue(slot, [actor_class, id, command])
         end
@@ -63,25 +93,40 @@ module Rabes
       # 担当でなくなったシャードから戻ってきた tell を送り直す
       def resend(actor_class, id, command)
         slot = Cluster.slot(actor_class.stream_id(id))
-        @lock.synchronize { enqueue(slot, [actor_class, id, command]) }
+        message = [actor_class, id, command]
+        @lock.synchronize { @held.key?(slot) ? @held[slot][0] << message : enqueue(slot, message) }
       end
 
       # 送り終えていない tell を待つ
       def drain(timeout)
         limit = Cluster.now + timeout
-        sleep 0.01 until @lock.synchronize { @tells.empty? } || Cluster.now > limit
+        sleep 0.01 until @lock.synchronize { @tells.empty? && @held.empty? } || Cluster.now > limit
       end
 
-      private
-
-      def request_refresh
-        @membership.send([:refresh])
+      # 担当の表を読み直してもらう
+      def refresh
+        @membership.send([:refresh, Cluster.now])
       rescue Ractor::ClosedError
         nil
       end
 
+      private
+
+      def wait_for_tells(slot)
+        sent = Thread::Queue.new
+        @lock.synchronize do
+          return unless @tells.key?(slot) || @held.key?(slot)
+
+          enqueue(slot, sent)
+        end
+        until sent.pop(timeout: @wait)
+          raise NotOwner, "slot #{slot} has no owner now" unless @owners[slot]
+        end
+      end
+
       # @lock を持った状態で呼ぶ
       def enqueue(slot, message)
+        return @held[slot][1] << message if @held.key?(slot)
         return @tells[slot] << message if @tells.key?(slot)
 
         @tells[slot] = [message]
@@ -90,13 +135,13 @@ module Rabes
 
       def send_tells(slot)
         while (message = @lock.synchronize { @tells[slot].first || (@tells.delete(slot) && nil) })
-          deliver_tell(*message)
+          message.is_a?(Thread::Queue) ? message << true : deliver_tell(*message)
           @lock.synchronize { @tells[slot].shift }
         end
       end
 
       def deliver_tell(actor_class, id, command)
-        case ask(actor_class, id, command)
+        case request(actor_class, id, command)
         in [:ok, _] | [:rejected | :rejected_as, *]
           nil
         in [type, *details]

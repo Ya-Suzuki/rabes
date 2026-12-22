@@ -11,7 +11,8 @@ module Rabes
         CREATE TABLE IF NOT EXISTS rabes_nodes (
           id UUID PRIMARY KEY,
           address VARCHAR NOT NULL,
-          expires_at TIMESTAMPTZ NOT NULL
+          expires_at TIMESTAMPTZ NOT NULL,
+          leaving BOOLEAN NOT NULL DEFAULT FALSE
         );
 
         CREATE TABLE IF NOT EXISTS rabes_slots (
@@ -80,7 +81,8 @@ module Rabes
         def view
           owners = Array.new(SLOTS)
           @conn.exec("SELECT slot, node_id FROM rabes_slots").each { |row| owners[row["slot"].to_i] = row["node_id"] }
-          [owners, @conn.exec("SELECT id, address FROM rabes_nodes").values.to_h]
+          nodes = @conn.exec("SELECT id, address, leaving FROM rabes_nodes").values
+          [owners, nodes.to_h { |id, address, _| [id, address] }, nodes.filter_map { |id, _, leaving| id if leaving == "t" }]
         end
 
         def claim(node_id, limit)
@@ -92,10 +94,15 @@ module Rabes
           SQL
         end
 
-        def release(node_id, slots)
-          @conn.exec_params(<<~SQL, [node_id, "{#{slots.join(',')}}"])
-            UPDATE rabes_slots SET node_id = NULL WHERE node_id = $1::uuid AND slot = ANY($2::int[])
+        # 渡した相手がもう居なくても、居なくなったノードの分として引き取られる（dead_nodes）
+        def hand_over(node_id, slots, to)
+          @conn.exec_params(<<~SQL, [node_id, "{#{slots.join(',')}}", to])
+            UPDATE rabes_slots SET node_id = $3::uuid WHERE node_id = $1::uuid AND slot = ANY($2::int[])
           SQL
+        end
+
+        def retire(node_id)
+          @conn.exec_params("UPDATE rabes_nodes SET leaving = TRUE WHERE id = $1::uuid", [node_id])
         end
 
         def leave(node_id)

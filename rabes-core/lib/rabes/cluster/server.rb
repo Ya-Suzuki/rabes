@@ -14,28 +14,35 @@ module Rabes
 
       # deliver: ->(actor_class, id, command, reply_to) シャードへ渡す
       # settled: ->(reply_to) 返信が済んだ
-      def initialize(host:, port:, secret:, deliver:, settled:)
+      # refresh: -> 担当の表が変わったと、他のノードから知らされた
+      def initialize(host:, port:, secret:, deliver:, settled:, refresh:)
         @secret = secret
         @deliver = deliver
         @settled = settled
+        @refresh = refresh
         @listener = TCPServer.new(host, port)
         @address = "#{host}:#{@listener.addr[1]}"
         @lock = Mutex.new
-        @sessions = {} # Connection => 返信用のPort
+        @sessions = {} # Connection => [返信用のPort, 送信スレッド, 受信スレッド]
+        @stopping = false
         @acceptor = Thread.new { accept }
       end
 
-      # シャードが止まった後に呼ぶ。済んだ返信は送り終えてから閉じる
+      # シャードが止まった後に呼ぶ。済んだ返信を送り終え、これ以上は処理しないと伝えて
+      # から閉じる。相手は、返事の無いコマンドを別の担当へ送り直せる
       def stop
         @listener.close
         @acceptor.join
-        threads = @lock.synchronize { @sessions.values }.map do |port, writer|
-          port.send([:stop])
-          writer
-        rescue Ractor::ClosedError
-          writer
+        sessions = @lock.synchronize do
+          @stopping = true
+          @sessions.to_a
         end
-        threads.each { |writer| writer.join(1) }
+        sessions.each { |_, (port, _, _)| finish(port) }
+        limit = Cluster.now + 1
+        sessions.each do |connection, (_, writer, reader)|
+          [writer, reader].each { |thread| thread.join([limit - Cluster.now, 0].max) }
+          connection.close
+        end
       end
 
       private
@@ -53,7 +60,7 @@ module Rabes
         connection.handshake(@secret, :server)
         port = Ractor::Port.new
         writer = Thread.new(port) { |own| write_replies(connection, own) }
-        @lock.synchronize { @sessions[connection] = [port, writer] }
+        @lock.synchronize { @sessions[connection] = [port, writer, Thread.current] unless @stopping } || return
 
         while (message = connection.read)
           receive(message, port)
@@ -64,16 +71,20 @@ module Rabes
         nil
       ensure
         connection.close
-        begin
-          port&.send([:stop])
-        rescue Ractor::ClosedError
-          nil
-        end
+        finish(port) if port
         @lock.synchronize { @sessions.delete(connection) }
+      end
+
+      def finish(port)
+        port.send([:stop])
+      rescue Ractor::ClosedError
+        nil
       end
 
       def receive(message, port)
         request_id, class_name, id, command = message
+        return @refresh.call if request_id.nil? && class_name == "refresh"
+
         reply_to = ReplyTo.new(port, request_id)
         actor_class = Codec.constant(class_name, Aggregate)
         command = Codec.load(command)
@@ -93,6 +104,8 @@ module Rabes
         loop do
           case port.receive
           in [:stop]
+            connection.write([nil, "closing"])
+            connection.finish_writing # 受信側は、相手が閉じるまで読み続ける
             break
           in [request_id, reply]
             @settled.call(ReplyTo.new(port, request_id))
@@ -100,10 +113,9 @@ module Rabes
           end
         end
       rescue IOError, SystemCallError
-        nil
+        connection.close
       ensure
         port.close
-        connection.close
       end
 
       def encode(reply)

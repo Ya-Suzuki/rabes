@@ -60,7 +60,7 @@ bin/rails server
 | `actor_system.rb` | シャードRactorの起動、ルーティング（ホーム + 移動済みアクターの表）、返信待ちの管理、アクター間メッセージの配送、リバランス |
 | `shard.rb` | シャードRactor本体。集約のリポジトリも兼ねる。アクターごとのメールボックスとスケジューリング、集約の復元・コマンド処理・保存・Passivation（アイドル/LRU）・アクター単位のクラッシュ処理 |
 | `supervisor.rb` | Ractor#monitorでシャードRactorの異常終了を検知して再起動 |
-| `cluster.rb` / `cluster/` | 複数プロセスでの分担（実装中、段階2まで）。`Membership` が専用Ractorで期限を延ばし、`Postgres` が担当の表を持つ。`Router` / `Client` / `Server` が担当のノードへ転送する |
+| `cluster.rb` / `cluster/` | 複数プロセスでの分担（実装中、段階3まで）。`Membership` が専用Ractorで期限を延ばし、`Postgres` が担当の表を持つ。`Router` / `Client` / `Server` が担当のノードへ転送する |
 | `event_store/base.rb` | EventStore共通API、`Serialization` |
 | `event_store/memory.rb` | テスト用のインメモリEventStore |
 | `event_store/postgres.rb` | 本番用PostgreSQL EventStore（Journalごとに1コネクション） |
@@ -132,13 +132,15 @@ EventBus (Main Thread) → subscribers
 
 ### クラスタ（実装中）
 
-- 設計は `design/cluster-sharding.md`。`ActorSystem.new(cluster: Rabes::Cluster::Options.new(coordinator: Rabes::Cluster::Postgres.connector, secret: "..."))` で有効になる。引き継ぎと Rails 対応がまだなので、README やドキュメントサイトにはまだ書かない
+- 設計は `design/cluster-sharding.md`。`ActorSystem.new(cluster: Rabes::Cluster::Options.new(coordinator: Rabes::Cluster::Postgres.connector, secret: "..."))` で有効になる。Rails 対応がまだなので、README やドキュメントサイトにはまだ書かない
 - 拒否・イベントなしの返事は、シャードが期限（`Lease#deadline`）を見てから返す。ストアには確かめに行かない（遅くなるため）
 - 保存は、締め出し（`evict`）で古い担当の接続ごと止める。保存ごとの確認はしない。楽観ロックはその下で必ず働く
 - 転送で送り直してよいのは、処理されていないと分かっているとき（`NotOwner`、つながらない）だけ。送った後に切れたら `ShardUnavailable`
+- スロットを譲る手順は `Membership` のコメントを参照。[:hold] → [:held] → [:lease] → [:ack] → 表の書き換え → [:owners] の順が崩れると、`tell` の順序が入れ替わる
+- ロックの順番は `ActorSystem#@lock` → `Router#@lock`。逆に取るとデッドロックする
 - ノード間の値の変換は `Cluster::Codec`。Marshal は使わない
 - コーディネータ（誰が担当か）は差し替えられる形を保つ。`Membership` と `Shard` に PostgreSQL のことを書かない
-- 変更したら `ruby spec/cluster/chaos.rb`（実プロセスを落とす・止める試験）も通す
+- 変更したら `ruby spec/cluster/chaos.rb`（実プロセスを落とす・止める試験）と `ruby spec/cluster/chaos.rb deploy`（停止と起動だけ。失敗0件のはず）も通す
 
 ### EventStoreとJournal
 

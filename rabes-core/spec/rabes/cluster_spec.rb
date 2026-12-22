@@ -60,7 +60,7 @@ RSpec.describe "Rabes cluster" do
 
   it "shares the slots, and each aggregate has exactly one owner" do
     3.times { start_node }
-    eventually { owned_counts == [84, 86, 86] }
+    eventually { (counts = owned_counts).size == 3 && counts.sum == 256 && counts.max <= 86 }
     eventually { ids.all? { |id| nodes.one? { |node| owner?(node, id) } } }
   end
 
@@ -208,7 +208,7 @@ RSpec.describe "Rabes cluster" do
       address = db.exec("SELECT address FROM rabes_nodes").column_values(0)
       own = router.instance_variable_get(:@address)
       far = ids.find { |id| !owner?(nodes[1], id) }
-      router.update([own] * 256, address) # 全部自分の担当だと思い込ませる
+      router.update([own] * 256) # 全部自分の担当だと思い込ませる
 
       Counter.ref(far, system: nodes[1]).tell(Counter::Increment[1])
       Counter.ref(far, system: nodes[1]).tell(Counter::Increment[2])
@@ -261,6 +261,107 @@ RSpec.describe "Rabes cluster" do
       end
     ensure
       connection&.close
+    end
+  end
+
+  describe "handing over" do
+    # 期限切れや2秒おきの確認を待っていたら間に合わない設定
+    let(:timing) { Rabes::Cluster::Timing.new(beat: 0.1, ttl: 30.0, valid: 20.0) }
+
+    # 止まる・加わる間も送り続け、失敗と所要時間を集める
+    def keep_calling(from, targets)
+      running = true
+      threads = targets.map do |id|
+        Thread.new do
+          count = 0
+          slowest = 0
+          while running
+            started = Rabes::Cluster.now
+            count = Counter.ref(id, system: from).call(Counter::Increment[1])
+            slowest = [slowest, Rabes::Cluster.now - started].max
+          end
+          [count, slowest]
+        end
+      end
+      yield
+      running = false
+      threads.map(&:value)
+    end
+
+    it "loses no command while nodes come and go" do
+      stays = start_node
+      results = keep_calling(stays, ids.first(8)) do
+        sleep 0.1
+        others = Array.new(2) { start_node }
+        eventually { (counts = owned_counts).size == 3 && counts.sum == 256 && counts.max <= 86 }
+        others.each { |node| nodes.delete(node).stop }
+        eventually { owned_counts == [256] }
+        sleep 0.1
+      end
+
+      results.each_with_index { |(count, _), i| expect(store.stream_size("Counter-#{ids[i]}")).to eq(count) }
+      expect(results.map(&:last).max).to be < 1.5
+    end
+
+    it "moves waiting commands from a stopping node, in order" do
+      stopping = start_node(shard_count: 1)
+      staying = start_node
+      eventually { owned_counts == [128, 128] }
+      id = ids.find { |candidate| owner?(stopping, candidate) }
+      ref = Counter.ref(id, system: stopping)
+
+      ref.tell(Counter::Sleep[0.3])
+      30.times { |i| ref.tell(Counter::Increment[i + 1]) }
+      stopper = Thread.new { nodes.delete(stopping).stop }
+      30.times do |i|
+        ref.tell(Counter::Increment[i + 31])
+        sleep 0.005
+      end
+      stopper.join
+
+      eventually { store.stream_size("Counter-#{id}") == 60 }
+      expect(store.read_stream("Counter-#{id}").map(&:amount)).to eq((1..60).to_a)
+      expect(owner?(staying, id)).to be(true)
+    end
+
+    it "keeps the order of tell while a slot moves away" do
+      first = start_node
+      targets = ids.first(10)
+      writer = Thread.new do
+        300.times do |i|
+          targets.each { |id| Counter.ref(id, system: first).tell(Counter::Increment[i + 1]) }
+          sleep 0.001
+        end
+      end
+      2.times { start_node }
+      writer.join
+
+      targets.each do |id|
+        eventually(timeout: 8) { store.stream_size("Counter-#{id}") == 300 }
+        expect(store.read_stream("Counter-#{id}").map(&:amount)).to eq((1..300).to_a)
+      end
+      expect(targets.any? { |id| !owner?(first, id) }).to be(true)
+    end
+
+    it "sends a call after the tells sent before it" do
+      2.times { start_node }
+      eventually { owned_counts == [128, 128] }
+      ref = Counter.ref(ids.find { |id| !owner?(nodes[0], id) }, system: nodes[0])
+      20.times { ref.tell(Counter::Increment[1]) }
+
+      expect(ref.call(Counter::Increment[1])).to eq(21)
+    end
+
+    it "processes what is left when there is no one to hand over to" do
+      node = nodes.delete(start_node(shard_count: 1)) || nodes.last
+      eventually { owner?(node, ids[0]) rescue false } # rubocop:disable Style/RescueModifier
+      ref = Counter.ref(ids[0], system: node)
+      ref.tell(Counter::Sleep[0.1])
+      10.times { ref.tell(Counter::Increment[1]) }
+      node.stop
+
+      expect(store.stream_size("Counter-#{ids[0]}")).to eq(10)
+      expect(owned_counts).to eq([])
     end
   end
 

@@ -38,22 +38,30 @@ module Rabes
           queue.pop
         end
 
-        # 返事待ちの呼び出しは、処理されたか分からないまま起こす
-        def close
+        # 返事の要らない知らせ
+        def notify(message)
+          @connection.write([nil, *message])
+        rescue IOError, SystemCallError
+          close
+        end
+
+        # 返事待ちの呼び出しを起こす。既定では、処理されたか分からない
+        def close(reply = "disconnected")
           waiting = @lock.synchronize do
             taken = @waiting
             @waiting = nil
             taken
           end
           @connection.close
-          waiting&.each_value { |queue| queue << ["disconnected", @address] }
+          waiting&.each_value { |queue| queue << [reply, @address] }
         end
 
         private
 
         def read_replies
           while (id, *reply = @connection.read)
-            break unless id
+            # 相手が止まる。処理した分の返事はもう届いているので、残りは送り直してよい
+            return close("not_owner") if reply == ["closing"]
 
             @lock.synchronize { @waiting&.delete(id) }&.push(reply)
           end
@@ -78,6 +86,13 @@ module Rabes
         reply = nil
         reply = peer(address).request(message) until reply
         decode(reply)
+      end
+
+      # 担当の表が変わったことを知らせる。届かなくても、相手は自分の間隔で読み直す
+      def notify_refresh(address)
+        peer(address).notify(["refresh"])
+      rescue Connection::Refused
+        nil
       end
 
       # 参加者でなくなった相手との接続を切る。応答の無い相手を待ち続けないように

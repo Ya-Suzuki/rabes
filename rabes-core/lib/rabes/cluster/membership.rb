@@ -12,8 +12,17 @@ module Rabes
     #   [:beat]                       期限を延ばし、空きを取り、多すぎる分を譲る
     #   [:shard, index, ractor]       シャードが起動した（再起動を含む）
     #   [:ack, index, generation]     シャードが担当の変更を反映し終えた
-    #   [:refresh]                    担当の表を読み直す（転送先が違っていたとき）
+    #   [:held, release]              メインが、譲るスロット宛ての送信を止めた
+    #   [:refresh, requested_at]      担当の表を読み直す（転送先が違っていた、担当が替わった）
+    #   [:retire, reply_port]         全部譲る。譲り終えるか、相手が居なければ返事をする
     #   [:leave, reply_port]          抜ける。シャードが止まった後に呼ぶ
+    #
+    # スロットを譲る手順（コマンドを失敗させず、tell の順序も保つ）:
+    #
+    #   1. メインに [:hold] → そのスロット宛ての送信を止める。返事は [:held]
+    #   2. シャードに [:lease] → 状態を捨て、未処理のメッセージをメインへ返してから [:ack]
+    #   3. 表を書き換えて相手に渡し、メインに新しい表を送る（[:owners]）
+    #   4. メインが、返ってきた分 → 止めていた分の順に、新しい担当へ送る
     class Membership
       # 表の読み直しを頼まれても、この秒数より短い間隔では読まない
       REFRESH_INTERVAL = 0.05
@@ -49,6 +58,8 @@ module Rabes
         @store = store
         @router = router_port
         @refreshed_at = 0
+        @release = 0 # 譲るたびに増える番号
+        @retiring = nil # [:retire] の返事の宛先
         @address = address
         @timing = timing
         @generation = 0
@@ -65,8 +76,10 @@ module Rabes
         @node_id = node_id
         @deadline = started + @timing.valid
         @owned = []
-        @releasing = [] # 譲ると決めたスロット。全シャードが手放したら空ける
-        @release_generation = nil
+        @releasing = {} # 譲ると決めたスロット => 渡す相手
+        @release_generation = nil # シャードに知らせた generation。メインが止めるまでは nil
+        @published = nil
+        @session.retire(@node_id) if @retiring
       end
 
       def run
@@ -85,8 +98,16 @@ module Rabes
           in [:ack, index, generation]
             @acked[index] = generation
             guard { finish_release }
-          in [:refresh]
-            guard { publish_owners } if Cluster.now - @refreshed_at > REFRESH_INTERVAL
+          in [:held, release]
+            held if release == @release
+          in [:refresh, requested_at]
+            refresh(requested_at)
+          in [:retire, reply]
+            @retiring = reply
+            guard do
+              @session.retire(@node_id)
+              balance
+            end
           in [:leave, reply]
             guard { @session.leave(@node_id) }
             reply.send(:ok)
@@ -152,55 +173,115 @@ module Rabes
       end
 
       def balance
-        owners, nodes = @session.view
-        @owned = owners.each_index.select { |slot| owners[slot] == @node_id }
-        @releasing &= @owned
-        quota = (SLOTS / nodes.size.to_f).ceil
+        owners, nodes, leaving = @session.view
+        others = nodes.keys - leaving - [@node_id]
+        quota = @retiring ? 0 : (SLOTS / (others.size + 1).to_f).ceil
 
-        if @owned.size > quota
-          if @releasing.empty?
-            @releasing = @owned.last(@owned.size - quota)
-            broadcast
-            @release_generation = @generation
-          end
-        elsif @owned.size < quota && @releasing.empty? && owners.include?(nil)
-          claimed = @session.claim(@node_id, quota - @owned.size)
-          claimed.each { |slot| owners[slot] = @node_id }
-          @owned |= claimed
+        if @retiring || owned_in(owners).size >= quota
+          adopt_view(owners, nodes)
+          start_release(owners, others, quota) if @releasing.empty?
+        elsif owners.include?(nil)
+          wanted = quota - owned_in(owners).size
+          @session.claim(@node_id, wanted).each { |slot| owners[slot] = @node_id }
+          adopt_view(owners, nodes)
+        else
+          adopt_view(owners, nodes)
         end
-        publish_owners(owners, nodes)
-        broadcast
         finish_release
+        retired if @retiring && (@owned.empty? || others.empty?)
+      end
+
+      def owned_in(owners) = owners.each_index.select { |slot| owners[slot] == @node_id }
+
+      # 続けて頼まれたら、1回の読み直しで済ませる
+      def refresh(requested_at)
+        return if @refreshed_at >= requested_at
+
+        pause = REFRESH_INTERVAL - (Cluster.now - @refreshed_at)
+        sleep pause if pause.positive?
+        guard { adopt_view }
+      end
+
+      # 表を自分の担当に反映する。シャードに知らせてから、メインに送り先として使わせる
+      def adopt_view(owners = nil, nodes = nil)
+        @refreshed_at = Cluster.now unless owners
+        owners, nodes = @session.view unless owners
+        owned = owned_in(owners)
+        changed = owned != @owned
+        @owned = owned
+        @releasing = @releasing.slice(*owned)
+        broadcast if changed
+        publish(owners.each_with_index.map { |node_id, slot| nodes[node_id] unless @releasing.key?(slot) }, nodes.values)
       end
 
       # 担当の表を、転送先を決める Router（メインRactor）に渡す
-      def publish_owners(owners = nil, nodes = nil)
-        owners, nodes = @session.view unless owners
-        @refreshed_at = Cluster.now
-        table = [:owners, owners.map { |node_id| nodes[node_id] }, nodes.values]
+      def publish(owners, members)
+        table = [:owners, owners, members]
         return if table == @published
 
         @published = Ractor.make_shareable(table)
-        @router.send(@published)
+        tell_router(@published)
+      end
+
+      def tell_router(message)
+        @router.send(message)
       rescue Ractor::ClosedError
         nil
       end
 
-      # 全シャードが手放したのを確かめてから空ける。先に空けると2か所で処理してしまう
+      # 多すぎる分を、一番少ないノードから順に割り当てる
+      def start_release(owners, others, quota)
+        counts = others.to_h { |node_id| [node_id, owners.count(node_id)] }
+        @owned.last([@owned.size - quota, 0].max).each do |slot|
+          to, count = counts.min_by(&:last)
+          break if to.nil? || (!@retiring && count >= quota)
+
+          @releasing[slot] = to
+          counts[to] += 1
+        end
+        return if @releasing.empty?
+
+        @release += 1
+        @release_generation = nil
+        @published = nil # 途中でやめても、次の表でメインが送信を再開する
+        tell_router([:hold, @releasing.keys, @release])
+      end
+
+      def held
+        return if @releasing.empty? || @release_generation
+
+        @release_generation = @generation + 1
+        broadcast
+        guard { finish_release }
+      end
+
+      # 全シャードが手放したのを確かめてから渡す。先に渡すと2か所で処理してしまう
       def finish_release
         return if @releasing.empty? || !@release_generation
         return unless @shards.each_key.all? { |index| (@acked[index] || 0) >= @release_generation }
 
-        @session.release(@node_id, @releasing)
-        @owned -= @releasing
-        @releasing = []
+        @releasing.group_by(&:last).each do |to, pairs|
+          @session.hand_over(@node_id, pairs.map(&:first), to)
+        end
+        @owned -= @releasing.keys
+        @releasing = {}
         @release_generation = nil
-        publish_owners
+        adopt_view
+        tell_router([:handed_over]) # 他のノードにも、すぐに読み直してもらう
+        retired if @retiring && @owned.empty?
+      end
+
+      def retired
+        @retiring.send(:ok)
+      rescue Ractor::ClosedError
+        nil
       end
 
       def broadcast
         slots = Array.new(SLOTS, false)
-        (@owned - @releasing).each { |slot| slots[slot] = true }
+        # メインが送信を止めるまでは、譲るスロットもまだ処理する
+        kept = @release_generation ? @owned - @releasing.keys : @owned
+        kept.each { |slot| slots[slot] = true }
         @generation += 1
         @lease = Ractor.make_shareable(
           Lease.new(node_id: @node_id, generation: @generation, deadline: @deadline, slots: slots)
