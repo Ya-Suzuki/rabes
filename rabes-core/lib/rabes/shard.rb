@@ -28,6 +28,10 @@ module Rabes
   #   [:expect, stream_id]                 これから引き継ぐ。届くまでこのアクター宛ては保留
   #   [:release, stream_id, target_ractor] 手放す。未処理のメッセージを target に渡す
   #   [:adopt, stream_id, backlog]         引き継ぐ。backlog → 保留分の順に処理を再開
+  #
+  #   クラスタ（Cluster::Membership から届く）
+  #   [:lease, lease, membership]          担当するスロットと期限。反映したら [:ack] を返す
+  #
   #   [:stop]              溜まっているメッセージを処理し終えてから止まる
   #
   # シャードは集約のリポジトリでもある。コマンドを渡された集約は apply でイベントを
@@ -84,14 +88,21 @@ module Rabes
     def self.spawn(index, connector, publisher_port, router_port, **options)
       Ractor.new(index, connector, publisher_port, router_port, Ractor.make_shareable(options),
                  name: "rabes-shard-#{index}") do |i, conn, publisher, router, opts|
-        Rabes::Shard.new(i, conn.connect, publisher, router, **opts).run
+        Rabes::Shard.new(i, conn, publisher, router, **opts).run
       end
     end
 
-    def initialize(index, journal, publisher_port, router_port, passivate_after:, max_actors:,
-                   throughput:, mailbox_capacity: nil, snapshot_every: nil)
+    # clustered: true なら、担当するスロットの集約だけを扱う
+    def initialize(index, connector, publisher_port, router_port, passivate_after:, max_actors:,
+                   throughput:, mailbox_capacity: nil, snapshot_every: nil,
+                   clustered: false)
       @index = index
-      @journal = journal
+      @connector = connector
+      @clustered = clustered
+      # クラスタでは、担当（lease）が届いてからそのノードとしてつなぐ
+      @journal = connector.connect unless clustered
+      @lease = nil
+      @deferred = [] # 期限の確認中に届いた、担当以外のメッセージ
       @publisher = publisher_port
       @router = router_port
       @outbox = Outbox.new
@@ -123,15 +134,15 @@ module Rabes
       Ractor.current[:rabes_context] = @outbox
 
       until @stopping && @mailboxes.empty?
-        if @mailboxes.empty?
-          dispatch(Ractor.receive) # 仕事が無いので届くまで待つ
+        if @mailboxes.empty? || (@clustered && !@lease && !@stopping)
+          dispatch(next_message) # 仕事が無い（または担当がまだ分からない）ので届くまで待つ
         else
           drain
           run_next_actor unless @mailboxes.empty? # drain中にアクターを手放して空になることがある
         end
       end
     ensure
-      @journal.close
+      @journal&.close
     end
 
     private
@@ -155,6 +166,8 @@ module Rabes
                          backlog: @mailboxes.first(LOAD_SAMPLE).map { |id, mailbox| [id, mailbox.size] } })
       in [:tick]
         passivate_idle
+      in [:lease, lease, membership]
+        on_lease(lease, membership)
       in [:stats, reply]
         respond(reply, { index: @index, active_count: @actors.size, queued: @queued,
                          processed: @processed, crashes: @crashes, dropped: @dropped,
@@ -214,9 +227,60 @@ module Rabes
     # すでに届いているメッセージを、ブロックせずに全部メールボックスへ振り分ける
     def drain
       Ractor.current.send(DRAINED)
-      until (message = Ractor.receive) == DRAINED
+      until (message = next_message) == DRAINED
         dispatch(message)
       end
+    end
+
+    def next_message
+      @deferred.empty? ? Ractor.receive : @deferred.shift
+    end
+
+    # 担当が変わった。手放したスロットの集約は、他のノードが書き込む前に捨てる
+    def on_lease(lease, membership)
+      if @lease&.node_id != lease.node_id
+        # 初めての担当か、一度外されて参加し直した。前の状態は古いかもしれない
+        @actors.clear
+        @journal&.close
+        @journal = @connector.connect(lease.node_id)
+      elsif @lease.slots != lease.slots
+        @actors.delete_if { |stream_id, _| !lease.slots[Cluster.slot(stream_id)] }
+      end
+      @lease = lease
+      membership.send([:ack, @index, lease.generation])
+    rescue Fenced, *ACTOR_ERRORS => e
+      lose_lease(e)
+    end
+
+    # 担当でなくなった。次の lease が届くまで何も処理しない
+    def lose_lease(error)
+      warn "[Rabes] shard #{@index} stopped serving: #{error.class}: #{error.message}"
+      @lease = nil
+      @actors.clear
+    end
+
+    # 今、この集約の担当か。手元の時計を見るだけで、ストアには確かめに行かない
+    def owner?(stream_id)
+      return true unless @clustered
+
+      refresh_lease if @lease && Cluster.now >= @lease.deadline
+      !@lease.nil? && @lease.slots[Cluster.slot(stream_id)] && Cluster.now < @lease.deadline
+    end
+
+    # 長いコマンドの間に期限が延びていれば、その知らせはもう届いている。アクターの処理中
+    # なので、担当以外のメッセージは後で振り分ける
+    def refresh_lease
+      Ractor.current.send(DRAINED)
+      until (message = Ractor.receive) == DRAINED
+        message.first == :lease ? dispatch(message) : @deferred << message
+      end
+    end
+
+    def not_owner(stream_id, reply)
+      @actors.delete(stream_id)
+      return respond(reply, [:not_owner, stream_id]) if reply
+
+      warn "[Rabes] #{stream_id} is not owned by this node, message dropped"
     end
 
     # 先頭のアクターを throughput 件まで処理し、残りがあれば列の最後に回す
@@ -251,18 +315,27 @@ module Rabes
       attempts = 0
 
       begin
+        return not_owner(stream_id, reply) unless owner?(stream_id)
+
         entry = activate(actor_class, id, stream_id)
 
         @outbox.open
         begin
           entry.aggregate.handle(command)
         rescue Rejected => e
+          # 何も保存しない返事は、状態が最新だったと言えるときだけ返す
+          return not_owner(stream_id, reply) unless owner?(stream_id)
+
           return reject(entry, stream_id, e, reply)
         end
         outgoing = @outbox.close
 
         events = entry.aggregate.__send__(:take_pending_events)
-        persist(entry, id, stream_id, events) unless events.empty?
+        if events.any?
+          persist(entry, id, stream_id, events)
+        elsif !owner?(stream_id)
+          return not_owner(stream_id, reply)
+        end
         respond(reply, [:ok, entry.version])
 
         # 他のアクター宛ては、永続化まで成功してから送る。競合でやり直した回や
@@ -275,6 +348,9 @@ module Rabes
         @actors.delete(stream_id)
         retry if (attempts += 1) <= MAX_CONFLICT_RETRIES
         respond(reply, [:conflict, e.message])
+      rescue Fenced => e
+        lose_lease(e)
+        not_owner(stream_id, reply)
       rescue *ACTOR_ERRORS => e
         crash(stream_id, e, reply)
       ensure
@@ -302,6 +378,8 @@ module Rabes
     # 集約のコピーを返す（テスト・デバッグ用）。Port#send はコピーを送るので、
     # シャードの中の集約には触れられない
     def on_peek(actor_class, id, stream_id, reply)
+      return not_owner(stream_id, reply) unless owner?(stream_id)
+
       respond(reply, [:ok, activate(actor_class, id, stream_id).aggregate])
     rescue *ACTOR_ERRORS => e
       crash(stream_id, e, reply)

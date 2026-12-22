@@ -33,6 +33,13 @@ module Rabes
   # シャードRactorが落ちた、または停止している
   class ShardUnavailable < Error; end
 
+  # クラスタで、このノードは集約の担当ではない（担当が替わった、期限が切れた、など）。
+  # コマンドは処理されていない
+  class NotOwner < Error; end
+
+  # このノードはイベントストアから締め出された。古い担当の書き込みを止めるためのもの
+  class Fenced < Error; end
+
   class Configuration
     attr_accessor :event_store
 
@@ -173,6 +180,7 @@ require_relative "rabes/event_store/memory"
 require_relative "rabes/event_bus"
 require_relative "rabes/event_publisher"
 require_relative "rabes/supervisor"
+require_relative "rabes/cluster"
 require_relative "rabes/shard"
 require_relative "rabes/actor_system"
 require_relative "rabes/aggregate"
