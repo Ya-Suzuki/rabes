@@ -89,7 +89,9 @@ module Rabes
         dead = child.ractor
         port.close
 
-        if message != :aborted
+        # Ruby 4.0 は :aborted、4.1 からは [ractor, :aborted] が届く
+        status = message.is_a?(Array) ? message.last : message
+        if status != :aborted
           # 正常終了（[:stop] など）は再起動しない
           @children.delete(key)
           return

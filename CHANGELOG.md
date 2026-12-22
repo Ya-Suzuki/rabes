@@ -31,6 +31,11 @@
 - `Aggregate.replay(events)` / `#handle(command)` / `#pending_events` で、シャードもストアも
   使わずに集約をテストできる
 
+### 直したこと
+
+- Ruby 4.1 で `Ractor#monitor` の通知の形が変わり、シャードが落ちても再起動されず、
+  返信待ちの呼び出しも戻らなくなる問題
+
 ## 0.1.0 - 2026-12-12
 
 最初のリリース。
