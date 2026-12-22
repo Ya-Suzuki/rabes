@@ -345,6 +345,10 @@ module Rabes
         # スナップショットを使わないクラスは schema を渡さず、全イベントを読む
         schema = actor_class.snapshot_schema_version if actor_class.snapshot_interval(@snapshot_every)
         snapshot_at, state, events = @journal.recover(stream_id, schema)
+        # 0.1.0 のスナップショットは形が違って戻せないので、使わずに全イベントを読む
+        if snapshot_at.positive? && !actor_class.restorable?(state)
+          snapshot_at, state, events = @journal.recover(stream_id, nil)
+        end
         aggregate = snapshot_at.zero? ? actor_class.build(id) : actor_class.restore(id, state)
         events.each { |event| aggregate.__send__(:replay_event, event) }
         entry = Entry.new(aggregate, snapshot_at + events.size, nil, snapshot_at)
