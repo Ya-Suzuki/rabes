@@ -44,7 +44,7 @@ Ractors pay off when replaying events or handling commands is CPU-bound and you 
 
 ## Is it safe to write one aggregate from several Rails processes?
 
-Yes. Appends use optimistic locking; if another process wrote first, the state is reloaded and the command decided again. An actor in memory acts as a cached state with in-process ordering, not as a single-writer guarantee.
+Avoid it. Optimistic locking keeps conflicting events out, but a process that has not seen events written elsewhere can reject a command that should be accepted. See [One aggregate, one process](concepts/persistence.html#one-aggregate-one-process).
 
 ## Are event handlers always called?
 

@@ -17,7 +17,7 @@ Documentation: https://ya-suzuki.github.io/rabes/en/ (how it works and FAQ; æ—¥æ
 - **Rebalancing**: when load is uneven, busy actors move to idle shards
 - **Event sourcing**: events are persisted and state is rebuilt from them
 - **Actor model**: safe concurrency through message passing
-- **Optimistic locking**: stays consistent when several processes write to the same aggregate
+- **Optimistic locking**: conflicting events are never saved
 - **Snapshots**: state is saved every N events to speed up recovery
 - **Passivation**: idle actors, or actors over the limit, are released from memory automatically
 - **Let it crash**: an actor that raises drops its state and recovers; a shard Ractor that dies is restarted
@@ -394,7 +394,7 @@ Things to keep in mind:
 - When a request or test waits for a read model to update, watch out for the query cache (the same SQL returns a cached result and seems never to change). Check inside `ActiveRecord::Base.uncached`
 - Rebalancing works only between shards in one process (actors are not moved across processes)
 - Each process has its own shard Ractors. In Puma cluster mode, each worker has an independent ActorSystem
-- Concurrent writes from different workers are detected and retried by optimistic locking, so consistency holds (in-memory actors are a "state cache + serialization within a process", not a "single-writer guarantee")
+- Handle each aggregate in one process only. If several processes send commands to the same aggregate, optimistic locking keeps conflicting events out, but a process with old state can reject commands that should be accepted. The simplest setup is a single Puma process
 - PostgreSQL connections: `shard_count + 1` per process
 
 See [`examples/auction_house`](examples/auction_house) for a working app.

@@ -7,7 +7,7 @@ module Rabes
   module EventStore
     # 本番用。Journalごとに1コネクションを持つ（シャードRactor数 + メイン用1本）。
     # 同時書き込みは UNIQUE(stream_id, position) による楽観ロックで検出するので、
-    # 複数プロセス（Pumaワーカー等）が同じストリームに書いても壊れない
+    # 複数プロセスが同じストリームに書いても、食い違ったイベントは保存されない
     class Postgres < Base
       SCHEMA = <<~SQL
         CREATE TABLE IF NOT EXISTS rabes_events (

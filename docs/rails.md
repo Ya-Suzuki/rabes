@@ -55,7 +55,8 @@ Rabes.subscribe_all { |event, metadata| Projections.apply(event, metadata) }
 ## 本番での構成
 
 - シャード Ractor はプロセスごとに持ちます。Puma のクラスタモードでは、各ワーカーが独立した ActorSystem になります（最初のコマンドで起動するので、fork の後に作られます）
-- ワーカーをまたいだ同時書き込みは、[楽観ロック](concepts/persistence.html#楽観ロック) で検出してやり直すので整合性は保たれます
+- [1つの集約は1つのプロセスで扱ってください](concepts/persistence.html#1つの集約は1つのプロセスで扱う)。Puma はワーカーを増やさず、1プロセスで動かすのが簡単です（`WEB_CONCURRENCY` を2以上にしない）。コマンドの処理はシャードが複数のコアで動かしますが、画面の描画など Rails 側の処理は1コア分になります
+- ジョブや rake タスク、コンソールは別のプロセスです。動いているアプリと同じ集約にコマンドを送らないようにします
 - PostgreSQL のコネクション数は、プロセスあたり `shard_count + 1` 本です。ActiveRecord のコネクションプールとは別に数えてください
 
 ## 気をつけること

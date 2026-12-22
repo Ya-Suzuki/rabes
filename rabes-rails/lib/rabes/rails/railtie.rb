@@ -10,7 +10,7 @@ module Rabes
       #
       # ここではコネクションもRactorも作らない。ActorSystem（シャードRactor）は
       # 最初のコマンドで起動するので、Pumaのクラスタモードでもfork後の各ワーカーが
-      # 自分のシャードを持つ。ワーカー間の同時書き込みは楽観ロックで検出される
+      # 自分のシャードを持つ。1つの集約は1つのプロセスだけで扱う前提
       config.after_initialize do |app|
         settings = app.config.rabes
 
