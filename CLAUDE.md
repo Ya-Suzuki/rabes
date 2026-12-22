@@ -60,7 +60,7 @@ bin/rails server
 | `actor_system.rb` | シャードRactorの起動、ルーティング（ホーム + 移動済みアクターの表）、返信待ちの管理、アクター間メッセージの配送、リバランス |
 | `shard.rb` | シャードRactor本体。集約のリポジトリも兼ねる。アクターごとのメールボックスとスケジューリング、集約の復元・コマンド処理・保存・Passivation（アイドル/LRU）・アクター単位のクラッシュ処理 |
 | `supervisor.rb` | Ractor#monitorでシャードRactorの異常終了を検知して再起動 |
-| `cluster.rb` / `cluster/` | 複数プロセスでの分担（実装中、段階3まで）。`Membership` が専用Ractorで期限を延ばし、`Postgres` が担当の表を持つ。`Router` / `Client` / `Server` が担当のノードへ転送する |
+| `cluster.rb` / `cluster/` | 複数プロセスでの分担。`Membership` が専用Ractorで期限を延ばし、`Postgres` が担当の表を持つ。`Router` / `Client` / `Server` が担当のノードへ転送する |
 | `event_store/base.rb` | EventStore共通API、`Serialization` |
 | `event_store/memory.rb` | テスト用のインメモリEventStore |
 | `event_store/postgres.rb` | 本番用PostgreSQL EventStore（Journalごとに1コネクション） |
@@ -130,9 +130,9 @@ EventBus (Main Thread) → subscribers
 - 移動中にシャードが落ちた場合: 移動元が落ちたらメインが移動先の保留を解く。移動先が落ちたら移動元が待っている呼び出しを `ShardUnavailable` で起こす
 - 状態そのものは運ばない。移動先がイベントから復元する（万一2つのシャードが同じアクターを処理しても、楽観ロックが整合性を守る）
 
-### クラスタ（実装中）
+### クラスタ
 
-- 設計は `design/cluster-sharding.md`。`ActorSystem.new(cluster: Rabes::Cluster::Options.new(coordinator: Rabes::Cluster::Postgres.connector, secret: "..."))` で有効になる。Rails 対応がまだなので、README やドキュメントサイトにはまだ書かない
+- 設計は `design/cluster-sharding.md`。`Rabes.configure { |c| c.cluster = { secret: "..." } }` で有効になる。`Rabes.join_cluster` を呼んだプロセスだけが担当になり（`ActorSystem`）、他は送るだけ（`Cluster::RemoteSystem`。シャードを持たない）
 - 拒否・イベントなしの返事は、シャードが期限（`Lease#deadline`）を見てから返す。ストアには確かめに行かない（遅くなるため）
 - 保存は、締め出し（`evict`）で古い担当の接続ごと止める。保存ごとの確認はしない。楽観ロックはその下で必ず働く
 - 転送で送り直してよいのは、処理されていないと分かっているとき（`NotOwner`、つながらない）だけ。送った後に切れたら `ShardUnavailable`
@@ -148,7 +148,7 @@ EventBus (Main Thread) → subscribers
 - `journal.append(stream_id, expected_version, events)` はバージョンが食い違うと `ConcurrencyError`
 - version = ストリーム内のイベント数。PostgreSQLでは `UNIQUE(stream_id, position)` が競合を検出する
 - 競合時、シャードはキャッシュした状態を捨て、読み直してコマンドを判定し直す
-- 前提: 1つの集約は1つのプロセスだけで扱う。プロセスをまたいで置き場所を1つにする仕組みは無い。楽観ロックは必須（デプロイ中など一時的に2か所にできたとき、イベントを守るのはこれだけ）だが、防げるのは食い違ったイベントの保存だけ。拒否は保存しないので競合に気づけず、複数プロセスで触ると古い状態のまま拒否することがある。拒否のたびにストアを確かめる案は、拒否が多いと2.6倍ほど遅くなるため採らない
+- 前提: 1つの集約は1つのプロセスだけで扱う。複数のプロセスで動かすときは、クラスタが置き場所を1つにする。楽観ロックは必須（デプロイ中など一時的に2か所にできたとき、イベントを守るのはこれだけ）だが、防げるのは食い違ったイベントの保存だけ。拒否は保存しないので競合に気づけず、クラスタ無しで複数プロセスから触ると古い状態のまま拒否することがある。拒否のたびにストアを確かめる案は、拒否が多いと2.6倍ほど遅くなるため採らない
 
 ### スナップショット
 
@@ -181,6 +181,8 @@ ractor.send([:command, actor_class, id, stream_id, cmd, nil])
 
 - `config.rabes`（`config/initializers/rabes.rb`）の内容を `Rabes::Rails.apply` が `Rabes.configure` に渡す。渡す項目は `Rabes::Rails::SETTINGS`。本体に設定項目を足したらここにも足す
 - 反映は `after_initialize` で行う（`config/initializers` はRailtieのinitializerより後に読まれるため）
+- `plugin :rabes`（`lib/puma/plugin/rabes.rb`）は `ServerProcess` を呼ぶ。アプリの読み込みとサーバーの起動はどちらが先でもよく、揃ったら別スレッドで参加する。Puma の単独モードでは停止のフックがシグナルハンドラの中で呼ばれるので、別スレッドで譲る
+- 変更したら `examples/auction_house` で `ruby test/cluster_check.rb` も通す（`WORKERS=0` で単独モード）
 - ジェネレータは `lib/rabes/rails/generators/` にあり、Railsの探索パス外なので Railtie の `generators` ブロックで読み込む
 - イベントハンドラは `Rabes.event_bus.around_publish` で Rails の executor に包んで呼ぶ（DB接続の返却、再読み込みとの排他）
 - コードの再読み込み前（`reloader.before_class_unload`）に `Rabes.shutdown` する。シャードが古いクラスのアクターを持ったままだと、再読み込み後の最初のコマンドがパターンマッチに失敗するため

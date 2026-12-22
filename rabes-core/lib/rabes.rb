@@ -96,6 +96,16 @@ module Rabes
       @rebalance.nil? ? ENV.fetch("RABES_REBALANCE", "true") != "false" : @rebalance
     end
 
+    # 複数のプロセスで集約を分担する。Cluster::Options の項目をHashで渡す（secret は必須）。
+    # nil（デフォルト）なら、このプロセスだけで全部の集約を扱う
+    attr_accessor :cluster
+
+    def cluster_options
+      return unless cluster
+
+      Cluster::Options.new(**{ coordinator: cluster[:coordinator] || Cluster::Postgres.connector }.merge(cluster))
+    end
+
     def postgres_host
       @postgres_host || ENV.fetch("RABES_POSTGRES_HOST", "localhost")
     end
@@ -150,17 +160,29 @@ module Rabes
           @system = nil
         end
 
-        @system ||= ActorSystem.new(
-          event_store: store,
-          shard_count: configuration.shard_count,
-          passivate_after: configuration.passivate_after,
-          max_actors_per_shard: configuration.max_actors_per_shard,
-          throughput: configuration.throughput,
-          mailbox_capacity: configuration.mailbox_capacity,
-          snapshot_every: configuration.snapshot_every,
-          rebalance: configuration.rebalance
-        )
+        @system ||= start_system(store)
       end
+    end
+
+    # クラスタで、このプロセスを集約の担当にする（コマンドを受ける側）。Webサーバーなど、
+    # 動き続けるプロセスで、forkの後に呼ぶ。呼ばないプロセスはコマンドを送るだけになる。
+    # ブロックを渡すと、終わったときに担当を譲って抜ける
+    def join_cluster
+      @cluster_member = true
+      return system unless block_given?
+
+      begin
+        system
+        yield
+      ensure
+        leave_cluster
+      end
+    end
+
+    # 担当を他のプロセスに譲って抜ける
+    def leave_cluster
+      @cluster_member = false
+      shutdown
     end
 
     def shutdown
@@ -168,6 +190,25 @@ module Rabes
         @system&.stop
         @system = nil
       end
+    end
+
+    private
+
+    def start_system(store)
+      cluster = configuration.cluster_options
+      return Cluster::RemoteSystem.new(cluster, event_store: store) if cluster && !@cluster_member
+
+      ActorSystem.new(
+        event_store: store,
+        shard_count: configuration.shard_count,
+        passivate_after: configuration.passivate_after,
+        max_actors_per_shard: configuration.max_actors_per_shard,
+        throughput: configuration.throughput,
+        mailbox_capacity: configuration.mailbox_capacity,
+        snapshot_every: configuration.snapshot_every,
+        rebalance: configuration.rebalance,
+        cluster: cluster
+      )
     end
   end
 
@@ -181,6 +222,7 @@ require_relative "rabes/event_bus"
 require_relative "rabes/event_publisher"
 require_relative "rabes/supervisor"
 require_relative "rabes/cluster"
+require_relative "rabes/reply"
 require_relative "rabes/shard"
 require_relative "rabes/actor_system"
 require_relative "rabes/aggregate"

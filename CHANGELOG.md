@@ -2,6 +2,17 @@
 
 `rabes` と `rabes-rails` は同じバージョン番号で一緒にリリースする。
 
+## 0.3.0 - 未リリース
+
+### 追加
+
+- 複数のプロセス・サーバーで集約を分担できるようにした（Akka の Cluster Sharding にあたる）。
+  どの集約も1つのプロセスだけが扱い、どのプロセスから送ったコマンドもそこへ届く。
+  止まるプロセスは担当を譲ってから止まるので、デプロイでコマンドは失敗しない。既定は無効
+- `Rabes.join_cluster` / `Rabes.leave_cluster`、`Rabes::NotOwner`
+- rabes-rails: `rails generate rabes:cluster`（マイグレーションと Puma プラグイン `plugin :rabes`）と、
+  `config.rabes` の `cluster`
+
 ## 0.2.0 - 2026-12-22
 
 集約のインタフェースを作り直した。0.1.0 と互換はない。

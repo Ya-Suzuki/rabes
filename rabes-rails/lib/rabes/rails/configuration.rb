@@ -61,6 +61,12 @@ module Rabes
             value = settings[name]
             config.public_send("#{name}=", value) unless value.nil?
           end
+
+          # 担当の表も、イベントと同じDBに置く
+          if (cluster = settings[:cluster])
+            coordinator = Rabes::Cluster::Postgres.connector(**configuration.database_options)
+            config.cluster = { coordinator: coordinator }.merge(cluster.to_h)
+          end
         end
       end
     end

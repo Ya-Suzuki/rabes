@@ -30,17 +30,17 @@ Optimistic locking is essential and cannot be turned off. Even if each aggregate
 
 ## One aggregate, one process
 
-Within a process, an aggregate lives in exactly one shard. Across processes there is no such guarantee: if two processes send commands to the same aggregate, each builds its own state in memory.
+Within a process, an aggregate lives in exactly one shard. With [several processes set up as a cluster](cluster.html), that holds across them too. Without it, two processes that send commands to the same aggregate each build their own state in memory.
 
 Optimistic locking only works when events are saved. A rejection saves nothing, so a process that has not seen events written elsewhere can decide on old state and reject a command that should be accepted. This lasts until that aggregate next tries to save or leaves memory.
 
-Check that an aggregate cannot end up in several processes when:
+Set up a cluster, or accept commands in one process only, when:
 
 - Puma has two or more workers, or you run two or more servers
 - Other processes, such as jobs or rake tasks, also send commands
 - Old and new processes overlap during a deploy
 
-The simplest setup is to accept commands in one process. Shards still handle them in parallel on several cores. If you need several processes, route commands so that the same ID always reaches the same process. Rabes cannot place aggregates across processes yet (what Akka calls Cluster Sharding).
+Even in one process, shards handle commands in parallel on several cores.
 
 ## Snapshots
 

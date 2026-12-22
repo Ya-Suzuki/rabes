@@ -29,6 +29,14 @@ Rails.application.config.rabes = {
   # false to keep every actor on the shard its id hashes to (default: true)
   # rebalance: true,
 
+  # Share aggregates between several processes and servers. Each aggregate lives in
+  # one of the Puma processes, and commands from any process are sent there.
+  # Set it up with: bin/rails generate rabes:cluster
+  # cluster: {
+  #   secret: Rails.application.credentials.rabes_secret, # same on every process
+  #   port: 7400..7409 # ports to listen on, for firewall rules (default: any free port)
+  # },
+
   # Database configuration to use (from database.yml)
   database_config_name: :primary,
 

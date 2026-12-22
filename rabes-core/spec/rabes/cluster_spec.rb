@@ -32,7 +32,8 @@ RSpec.describe "Rabes cluster" do
   let(:ids) { Array.new(40) { SecureRandom.hex(4) } }
 
   def start_node(timing: self.timing, wait: 5.0, **options)
-    Rabes::ActorSystem.new(event_store: store, cluster: cluster(timing: timing, wait: wait), shard_count: 2, **options)
+    Rabes::ActorSystem.new(event_store: store, cluster: cluster(timing: timing, wait: wait), shard_count: 2,
+                           **options)
                       .tap { |node| nodes << node }
   end
 
@@ -365,6 +366,100 @@ RSpec.describe "Rabes cluster" do
     end
   end
 
+  describe "a process that only sends commands" do
+    def client(**options)
+      Rabes::Cluster::RemoteSystem.new(cluster(**options)).tap { |system| nodes << system }
+    end
+
+    it "sends commands to the owners without owning anything" do
+      2.times { start_node }
+      eventually { owned_counts == [128, 128] }
+      system = client
+
+      expect(ids.map { |id| Counter.ref(id, system: system).call(Counter::Increment[1]) }).to all(eq(1))
+      expect(owned_counts).to eq([128, 128])
+      expect { system.peek(Counter, ids[0]) }.to raise_error(Rabes::Error, /does not hold/)
+      expect { LimitedCounter.ref(ids[0], system: system).call(LimitedCounter::Increment[11]) }
+        .to raise_error(LimitedCounter::LimitExceeded)
+    end
+
+    it "sends every tell before it stops" do
+      start_node
+      eventually { owned_counts == [256] }
+      system = client
+      20.times { |i| Counter.ref(ids[0], system: system).tell(Counter::Increment[i + 1]) }
+      system.stop
+
+      expect(store.read_stream("Counter-#{ids[0]}").map(&:amount)).to eq((1..20).to_a)
+    end
+
+    it "follows the owner when it changes" do
+      first = start_node
+      eventually { owned_counts == [256] }
+      system = client
+      Counter.ref(ids[0], system: system).call(Counter::Increment[1])
+      start_node
+      nodes.delete(first).stop
+
+      expect(Counter.ref(ids[0], system: system).call(Counter::Increment[1])).to eq(2)
+    end
+
+    it "fails when nobody owns the aggregate" do
+      expect { Counter.ref(ids[0], system: client(wait: 0.1)).call(Counter::Increment[1]) }
+        .to raise_error(Rabes::NotOwner, /no owner/)
+    end
+  end
+
+  describe "Rabes.join_cluster" do
+    around do |example|
+      before = [Rabes.configuration.event_store, Rabes.configuration.cluster]
+      Rabes.configure do |c|
+        c.event_store = Rabes::EventStore::Postgres.new
+        c.cluster = { secret: "test", host: "127.0.0.1", wait: 0.1, timing: timing }
+      end
+      example.run
+    ensure
+      Rabes.leave_cluster
+      Rabes.configure { |c| c.event_store, c.cluster = before }
+    end
+
+    it "makes the process an owner only while it is joined" do
+      expect { Counter.ref(ids[0]).call(Counter::Increment[1]) }.to raise_error(Rabes::NotOwner)
+      expect(owned_counts).to eq([])
+      Rabes.shutdown
+
+      Rabes.join_cluster do
+        eventually { owned_counts == [256] }
+        expect(Counter.ref(ids[0]).call(Counter::Increment[1])).to eq(1)
+      end
+      expect(owned_counts).to eq([])
+      expect(db.exec("SELECT * FROM rabes_nodes").ntuples).to eq(0)
+    end
+  end
+
+  describe "addresses" do
+    def address = db.exec("SELECT address FROM rabes_nodes ORDER BY address").column_values(0)
+
+    it "takes free ports from a range" do
+      2.times { start_node(cluster: cluster(port: 17_400..17_409)) }
+      expect(address).to eq(["127.0.0.1:17400", "127.0.0.1:17401"])
+      expect { Rabes::ActorSystem.new(event_store: store, cluster: cluster(port: 17_400..17_401)) }
+        .to raise_error(Rabes::Error, /no free port/)
+    end
+
+    it "can announce another address than the one it listens on" do
+      start_node(cluster: cluster(host: "10.0.0.5", port: 32_000, bind_host: "0.0.0.0", bind_port: 17_410))
+      expect(address).to eq(["10.0.0.5:32000"])
+      expect { TCPSocket.new("127.0.0.1", 17_410).close }.not_to raise_error
+    end
+  end
+
+  it "works when the slot rows are missing, as after loading schema.rb" do
+    db.exec("DELETE FROM rabes_slots")
+    start_node
+    eventually { owned_counts == [256] }
+  end
+
   describe "eviction" do
     let(:node_id) { SecureRandom.uuid }
 
@@ -390,7 +485,7 @@ RSpec.describe "Rabes cluster" do
     connector = Rabes::Cluster::Postgres.connector(**Rabes.configuration.postgres_options, options: "-c search_path=nowhere")
 
     expect { Rabes::ActorSystem.new(event_store: store, cluster: cluster(coordinator: connector)) }
-      .to raise_error(Rabes::Error, /could not join the cluster.*rabes_nodes/m)
+      .to raise_error(Rabes::Error, /could not join the cluster.*rabes_slots/m)
   end
 
   it "needs an event store that can evict a node" do

@@ -15,13 +15,15 @@ module Rabes
       # deliver: ->(actor_class, id, command, reply_to) シャードへ渡す
       # settled: ->(reply_to) 返信が済んだ
       # refresh: -> 担当の表が変わったと、他のノードから知らされた
-      def initialize(host:, port:, secret:, deliver:, settled:, refresh:)
+      def initialize(options:, secret:, deliver:, settled:, refresh:)
         @secret = secret
         @deliver = deliver
         @settled = settled
         @refresh = refresh
-        @listener = TCPServer.new(host, port)
-        @address = "#{host}:#{@listener.addr[1]}"
+        @listener = listen(options.bind_host || options.host, options.bind_port || options.port)
+        # bind_port だけを変えているとき（Dockerのポート変換など）は、外から見えるほうを知らせる
+        advertised = options.bind_port && options.port != 0 ? options.port : @listener.addr[1]
+        @address = "#{options.host}:#{advertised}"
         @lock = Mutex.new
         @sessions = {} # Connection => [返信用のPort, 送信スレッド, 受信スレッド]
         @stopping = false
@@ -46,6 +48,16 @@ module Rabes
       end
 
       private
+
+      # 範囲なら、空いている最初の番号を使う（同じマシンに複数のプロセスがあるとき）
+      def listen(host, ports)
+        candidates = Array(ports)
+        candidates.each_with_index do |port, i|
+          return TCPServer.new(host, port)
+        rescue Errno::EADDRINUSE
+          raise Error, "no free port in #{ports} on #{host}" if i == candidates.size - 1
+        end
+      end
 
       def accept
         loop do

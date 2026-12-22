@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_17_090000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_22_090000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -50,6 +50,20 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_17_090000) do
     t.timestamptz "created_at", default: -> { "now()" }, null: false
     t.index ["stream_id", "position"], name: "index_rabes_events_on_stream_id_and_position", unique: true
     t.index ["stream_id"], name: "index_rabes_events_on_stream_id"
+  end
+
+  create_table "rabes_fences", primary_key: "node_id", id: :uuid, default: nil, force: :cascade do |t|
+    t.timestamptz "created_at", default: -> { "now()" }
+  end
+
+  create_table "rabes_nodes", id: :uuid, default: nil, force: :cascade do |t|
+    t.string "address", null: false
+    t.timestamptz "expires_at", null: false
+    t.boolean "leaving", default: false, null: false
+  end
+
+  create_table "rabes_slots", primary_key: "slot", id: :serial, force: :cascade do |t|
+    t.uuid "node_id"
   end
 
   create_table "rabes_snapshots", primary_key: "stream_id", id: :string, force: :cascade do |t|

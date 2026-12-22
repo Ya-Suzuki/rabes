@@ -28,12 +28,15 @@ docker compose up -d   # PostgreSQL
 
 # rabes-core
 cd rabes-core && bundle install && bundle exec rspec
+bundle exec ruby spec/cluster/chaos.rb          # クラスタ: プロセスを落とす・止める（約20秒）
+bundle exec ruby spec/cluster/chaos.rb deploy   # クラスタ: 停止と起動を繰り返す
 
 # rabes-rails（最小の Rails アプリを起動して、Railtie とジェネレータを検証する）
 cd rabes-rails && bundle install && bundle exec rspec
 
 # サンプルアプリ
 cd examples/auction_house && bundle install && bin/rails db:setup && bin/rails test
+ruby test/cluster_check.rb   # Puma を2つ起動して、片方を止める
 ```
 
 ## デモスクリプト

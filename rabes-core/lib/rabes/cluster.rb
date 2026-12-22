@@ -43,11 +43,15 @@ module Rabes
 
     # coordinator: 誰が担当かを決めるもの（Cluster::Postgres.connector など）
     # secret: ノード同士が確かめ合う鍵。全ノードで同じにする
-    # host / port: 他のノードから届くアドレス（既定は自動。port 0 は空いている番号）
+    # host / port: 他のノードから届くアドレス（既定は自動）。port は番号か範囲（7400..7409 なら
+    #   空いているものを使う）。0 は空いている番号
+    # bind_host / bind_port: 待ち受けるアドレスが host / port と違うとき（Dockerのポート変換など）
     # wait: 担当が替わる途中のコマンドを、この秒数まで待つ
-    Options = Data.define(:coordinator, :secret, :host, :port, :timing, :wait) do
-      def initialize(coordinator:, secret:, host: Cluster.local_host, port: 0, timing: TIMING, wait: 5.0)
+    Options = Data.define(:coordinator, :secret, :host, :port, :bind_host, :bind_port, :timing, :wait) do
+      def initialize(coordinator:, secret:, host: Cluster.local_host, port: 0, bind_host: nil, bind_port: nil,
+                     timing: TIMING, wait: 5.0)
         raise ArgumentError, "cluster secret must not be empty" if secret.to_s.empty?
+        raise ArgumentError, "port must be a number when bind_port is set" if bind_port && !port.is_a?(Integer)
 
         super
       end
@@ -79,3 +83,4 @@ require_relative "cluster/connection"
 require_relative "cluster/client"
 require_relative "cluster/server"
 require_relative "cluster/router"
+require_relative "cluster/remote_system"

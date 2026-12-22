@@ -78,6 +78,18 @@ bin/rails projections:rebuild
 
 詳細画面の現在の状態は、アクターに直接聞いた最新のものです。一覧は読みモデルなので、わずかに遅れて反映されます。詳細画面の下に、読みモデルがどのversionまで反映済みかを表示しています。
 
+## 複数のプロセスで動かす
+
+```bash
+export RABES_CLUSTER_SECRET=dev
+PORT=3000 WEB_CONCURRENCY=2 PIDFILE=tmp/pids/a.pid bin/rails server
+PORT=3001 WEB_CONCURRENCY=2 PIDFILE=tmp/pids/b.pid bin/rails server   # 別のターミナルで
+```
+
+どちらのポートから入札しても、その出品を担当する1つのプロセスに届きます。片方を Ctrl-C で止めても、入札は失敗しません。`bin/rails auction:bidding_war` は、同じ `RABES_CLUSTER_SECRET` を付ければ、動いているサーバーに入札を送ります。
+
+`ruby test/cluster_check.rb` は、これを自動で確かめます。
+
 ## テスト
 
 ```bash

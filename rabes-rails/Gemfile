@@ -8,5 +8,6 @@ gem "rabes", path: "../rabes-core"
 
 group :development, :test do
   gem "rspec"
+  gem "puma" # プラグインのテスト用
   gem "rspec-rails"
 end

@@ -19,9 +19,6 @@ module Rabes
           slot INT PRIMARY KEY,
           node_id UUID
         );
-
-        INSERT INTO rabes_slots (slot)
-          SELECT generate_series(0, #{SLOTS - 1}) ON CONFLICT DO NOTHING;
       SQL
 
       # つながらないまま待ち続けて、期限を延ばせなくなるのを防ぐ
@@ -51,7 +48,11 @@ module Rabes
           @conn = conn
         end
 
+        # 行はここで足す。スキーマだけを読み込んで作ったDB（Railsの schema.rb）には無いため
         def join(node_id, address, ttl)
+          @conn.exec(<<~SQL)
+            INSERT INTO rabes_slots (slot) SELECT generate_series(0, #{SLOTS - 1}) ON CONFLICT DO NOTHING
+          SQL
           @conn.exec_params(<<~SQL, [node_id, address, ttl])
             INSERT INTO rabes_nodes (id, address, expires_at)
             VALUES ($1::uuid, $2, clock_timestamp() + $3::float8 * INTERVAL '1 second')

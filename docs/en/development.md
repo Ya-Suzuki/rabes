@@ -28,12 +28,15 @@ docker compose up -d   # PostgreSQL
 
 # rabes-core
 cd rabes-core && bundle install && bundle exec rspec
+bundle exec ruby spec/cluster/chaos.rb          # cluster: kill and pause processes (about 20 seconds)
+bundle exec ruby spec/cluster/chaos.rb deploy   # cluster: stop and start them repeatedly
 
 # rabes-rails (boots a minimal Rails app to test the Railtie and generators)
 cd rabes-rails && bundle install && bundle exec rspec
 
 # sample app
 cd examples/auction_house && bundle install && bin/rails db:setup && bin/rails test
+ruby test/cluster_check.rb   # start two Pumas and stop one
 ```
 
 ## Demo scripts

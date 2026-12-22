@@ -48,4 +48,4 @@ system.shard_index("BankAccount-123")  # => 2
 ```
 
 {: .note }
-Rebalancing happens between shards within a process. Actors are never moved across processes.
+Rebalancing happens between shards within a process. Between processes, aggregates are divided by [number of slots](cluster.html), not by load.

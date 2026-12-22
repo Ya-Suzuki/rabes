@@ -44,7 +44,7 @@ Ractors pay off when replaying events or handling commands is CPU-bound and you 
 
 ## Is it safe to write one aggregate from several Rails processes?
 
-Avoid it. Optimistic locking keeps conflicting events out, but a process that has not seen events written elsewhere can reject a command that should be accepted. See [One aggregate, one process](concepts/persistence.html#one-aggregate-one-process).
+Yes, once you [set up a cluster](rails.html#running-several-processes): commands from any process reach the one that owns the aggregate. Without it, avoid this. Optimistic locking protects the events, but a command that should be accepted can be rejected ([why](concepts/persistence.html#one-aggregate-one-process)).
 
 ## Are event handlers always called?
 

@@ -29,6 +29,12 @@ Rails.application.config.rabes = {
   # false to keep every actor on the shard its id hashes to (default: true)
   # rebalance: true,
 
+  # 複数のプロセスで集約を分担する。README の「複数のプロセスで動かす」を参照
+  cluster: ENV["RABES_CLUSTER_SECRET"].presence && {
+    secret: ENV["RABES_CLUSTER_SECRET"],
+    host: ENV["RABES_CLUSTER_HOST"].presence
+  }.compact,
+
   # Database configuration to use (from database.yml)
   database_config_name: :primary,
 
