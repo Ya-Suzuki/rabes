@@ -1,9 +1,10 @@
 # frozen_string_literal: true
 
 # クラスタの試験。複数のプロセスから同じ集約に送り続けながら、プロセスを落とす・止める・
-# DB の接続を切る、を繰り返し、次の2つが一度も起きないことを確かめる。
+# DB の接続を切る、を繰り返し、次の3つが一度も起きないことを確かめる。
 #
 #   - 受け付けたと返したイベントが消える
+#   - 1回送ったコマンドが2回処理される
 #   - 古い状態で判断して、受け付けられるコマンドを拒否する
 #
 #   ruby spec/cluster/chaos.rb            # SECONDS=20 NODES=3 で変えられる
@@ -31,6 +32,8 @@ end
 SECONDS = Float(ENV.fetch("SECONDS", 20))
 NODES = Integer(ENV.fetch("NODES", 3))
 TIMING = Rabes::Cluster::Timing.new(beat: 0.1, ttl: 1.0, valid: 0.7)
+CLUSTER = Rabes::Cluster::Options.new(coordinator: Rabes::Cluster::Postgres.connector, secret: "chaos",
+                                      host: "127.0.0.1", timing: TIMING)
 OPTIONS = Rabes.configuration.postgres_options
 IDS = Array.new(60) { |i| "#{Process.pid}-#{i}" }
 
@@ -38,7 +41,7 @@ def node(log_path)
   $stderr.reopen("#{log_path}.err", "a")
   log = File.open(log_path, "a")
   system = Rabes::ActorSystem.new(event_store: Rabes::EventStore::Postgres.new, shard_count: 2,
-                                  cluster: Rabes::Cluster::Postgres.connector, cluster_timing: TIMING)
+                                  cluster: CLUSTER)
   Array.new(4) do
     Thread.new do
       db = PG.connect(**OPTIONS)
@@ -47,6 +50,7 @@ def node(log_path)
         ref = Ledger.ref(id, system: system)
         size = db.exec_params("SELECT COUNT(*) FROM rabes_events WHERE stream_id = $1", ["Ledger-#{id}"]).getvalue(0, 0).to_i
         ref.call(Ledger::AtLeast[size])
+        log.syswrite("sent #{id}\n")
         ref.call(Ledger::Add[])
         log.syswrite("added #{id}\n")
       rescue Ledger::Stale => e
@@ -106,15 +110,17 @@ Dir.mktmpdir do |dir|
                            WHERE stream_id LIKE $1 GROUP BY 1", ["Ledger-#{Process.pid}-%"])
              .to_h { |row| [row["stream_id"].delete_prefix("Ledger-"), [row["n"].to_i, row["top"].to_i]] }
   lost = added.count { |line, n| stored.fetch(line.delete_prefix("added "), [0]).first < n }
+  sent = lines.grep(/\Asent /).tally
+  twice = stored.count { |id, (n, _)| n > sent.fetch("sent #{id}", 0) }
   gaps = stored.count { |_, (n, top)| n != top }
   stale = lines.grep(/\ASTALE/)
 
   puts "起こしたこと: #{chaos}"
   puts "結果: #{lines.map { |line| line.split.first(line.start_with?('error') ? 2 : 1).join(' ') }.tally}"
   puts "保存されたイベント: #{stored.values.sum(&:first)}"
-  puts "消えたイベントのある集約: #{lost} / 番号の抜けた集約: #{gaps} / 誤った拒否: #{stale.size}"
+  puts "消えたイベントのある集約: #{lost} / 2回処理された集約: #{twice} / 番号の抜けた集約: #{gaps} / 誤った拒否: #{stale.size}"
   puts Dir[File.join(dir, "*.err")].flat_map { |path| File.readlines(path) }.map { |l| l.gsub(/\h{8}-[\h-]+/, "ID")[0, 110] }.tally.sort_by { |_, n| -n }.first(8).map { |l, n| "#{n}x #{l}" } if ENV["VERBOSE"]
-  ok = lost.zero? && gaps.zero? && stale.empty? && added.any?
+  ok = lost.zero? && twice.zero? && gaps.zero? && stale.empty? && added.any?
   puts ok ? "OK" : "NG"
   exit(ok)
 end

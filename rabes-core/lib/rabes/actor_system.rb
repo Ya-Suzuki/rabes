@@ -30,14 +30,14 @@ module Rabes
 
     # snapshot_every: 何イベントごとに状態のスナップショットを保存するか。nil で保存しない
     # rebalance: false でリバランスしない
-    # cluster: Cluster::Postgres.connector など。複数のプロセスで集約を分担する。
-    #   担当でない集約へのコマンドは NotOwner になる（担当への転送はまだ無い）
+    # cluster: Cluster::Options。複数のプロセスで集約を分担し、担当でない集約への
+    #   コマンドは担当のプロセスへ送る
     def initialize(event_store:, shard_count: Etc.nprocessors, passivate_after: 300,
                    max_actors_per_shard: 10_000, throughput: 5, mailbox_capacity: nil,
                    snapshot_every: 100,
                    rebalance: true,
                    max_restarts: 3, within: 60,
-                   cluster: nil, cluster_timing: Cluster::TIMING,
+                   cluster: nil,
                    publisher_port: Rabes.publisher_port)
       @event_store = event_store
       @shard_count = shard_count
@@ -47,28 +47,28 @@ module Rabes
         raise ArgumentError, "#{event_store.class} cannot be used in a cluster"
       end
 
-      # 参加できなければここで例外になる（スレッドやシャードを作る前）
-      @membership = cluster && Cluster::Membership.start(cluster, connector, address: "", timing: cluster_timing)
-
       # ルーティングに関わる状態はすべてこのロックで守る。「送り先を調べて送る」を
       # ロックの中で行うので、アクターの移動と送信の順序が入れ替わらない
       @lock = Mutex.new
       # 返信待ちのポート => 送信先シャード。シャードが落ちたら待っている側を起こす
-      @pending = {}.compare_by_identity
+      @pending = {}
       # ホーム以外に置いているアクター: stream_id => シャード番号（古い順）
       @routes = {}
       # 移動中のアクター: stream_id => [移動元のRactor, 移動先のシャード番号]
       @migrating = {}
       @migrations = 0
 
+      # シャード → メインへの連絡口。アクターが他のアクターに送るメッセージと、
+      # アクターの引き継ぎ完了の通知、クラスタの担当の表がここを通る
+      @router_port = Ractor::Port.new
+      router_port = @router_port
+      # 参加できなければここで例外になる（シャードを作る前）
+      join_cluster(cluster, connector) if cluster
+
       @supervisor = Supervisor.new(
         max_restarts: max_restarts, within: within, on_crash: method(:shard_crashed)
       ).start
 
-      # シャード → メインへの連絡口。アクターが他のアクターに送るメッセージと、
-      # アクターの引き継ぎ完了の通知がここを通る
-      @router_port = Ractor::Port.new
-      router_port = @router_port
       @router = Thread.new { route_messages }
 
       shard_count.times do |index|
@@ -94,7 +94,7 @@ module Rabes
     def ask(actor_class, id, command)
       stream_id = actor_class.stream_id(id)
 
-      case call(stream_id) { |port| [:command, actor_class, id, stream_id, command, port] }
+      case @cluster ? @cluster.ask(actor_class, id, command) : ask_shard(actor_class, id, command)
       in [:ok, version]
         version
       in [:rejected, error]
@@ -105,11 +105,21 @@ module Rabes
         raise ConcurrencyError, message
       in [:crashed, error_class, message]
         raise ActorCrashed, "#{stream_id}: #{error_class}: #{message}"
+      in [:disconnected, address]
+        raise ShardUnavailable, "lost #{address} while waiting for the reply (the command may have been processed)"
+      in [:shard_crashed]
+        raise ShardUnavailable, "shard crashed while processing the request"
+      in [:mailbox_full, _]
+        raise MailboxFull, "#{stream_id}: mailbox is full"
+      in [:undeliverable, message]
+        raise Error, "#{stream_id}: the owner could not accept the command: #{message}"
       end
     end
 
     # コマンドを送るだけ（fire & forget）
     def tell(actor_class, id, command)
+      return if @cluster && !@cluster.local_tell?(actor_class, id, command)
+
       stream_id = actor_class.stream_id(id)
       @lock.synchronize do
         post(route(stream_id), [:command, actor_class, id, stream_id, command, nil])
@@ -195,15 +205,19 @@ module Rabes
     def stop
       return unless @running
 
-      @running = false
+      @cluster&.drain(1)
       @stop_signal.close
       @timers.each(&:join)
 
       shards = shard_count.times.filter_map { |index| @supervisor[index] }
-      shards.each do |shard|
-        shard.send([:stop])
-      rescue Ractor::ClosedError
-        nil
+      # これより後に他のノードから届いたコマンドは、シャードに渡さず断る（deliver）
+      @lock.synchronize do
+        @running = false
+        shards.each do |shard|
+          shard.send([:stop])
+        rescue Ractor::ClosedError
+          nil
+        end
       end
       shards.each do |shard|
         shard.join
@@ -234,6 +248,42 @@ module Rabes
 
     private
 
+    def ask_shard(actor_class, id, command)
+      stream_id = actor_class.stream_id(id)
+      call(stream_id) { |port| [:command, actor_class, id, stream_id, command, port] }
+    end
+
+    def join_cluster(options, connector)
+      server = Cluster::Server.new(host: options.host, port: options.port, secret: options.secret,
+                                   deliver: method(:deliver), settled: method(:settled))
+      @membership = Cluster::Membership.start(options.coordinator, connector, @router_port,
+                                              address: server.address, timing: options.timing)
+      @client = Cluster::Client.new(options.secret)
+      @cluster = Cluster::Router.new(address: server.address, client: @client, membership: @membership,
+                                     wait: options.wait, local: method(:ask_shard))
+      @server = server
+    ensure
+      server&.stop unless @server
+    end
+
+    # 他のノードから届いたコマンドをシャードに渡す。返信は reply_to に届く
+    def deliver(actor_class, id, command, reply_to)
+      stream_id = actor_class.stream_id(id)
+      @lock.synchronize do
+        # 起動中・停止中。送り手は表を読み直して送り直す
+        return reply_to.send([:not_owner, stream_id]) unless @running
+
+        post(route(stream_id), [:command, actor_class, id, stream_id, command, reply_to], reply_to)
+      end
+    rescue ShardUnavailable, Ractor::ClosedError
+      settled(reply_to)
+      reply_to.send([:shard_crashed])
+    end
+
+    def settled(reply_to)
+      @lock.synchronize { @pending.delete(reply_to) }
+    end
+
     # シャードが止まった後に呼ぶ。担当を空けるので、他のノードは期限切れを待たずに引き取れる
     def leave_cluster
       port = Ractor::Port.new
@@ -244,6 +294,8 @@ module Rabes
       nil
     ensure
       port.close
+      @server.stop # 済んだコマンドの返信を送り終えてから閉じる
+      @client.close
     end
 
     # --- 以下2つは @lock を持った状態で呼ぶ ---
@@ -329,6 +381,10 @@ module Rabes
           end
         in [:adopted, stream_id, shard, reply_ports]
           adopted(stream_id, shard, reply_ports)
+        in [:resend, actor_class, id, command]
+          @cluster&.resend(actor_class, id, command)
+        in [:owners, owners, members]
+          @cluster&.update(owners, members)
         in [:stop]
           break
         end

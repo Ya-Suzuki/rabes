@@ -12,14 +12,18 @@ module Rabes
     #   [:beat]                       期限を延ばし、空きを取り、多すぎる分を譲る
     #   [:shard, index, ractor]       シャードが起動した（再起動を含む）
     #   [:ack, index, generation]     シャードが担当の変更を反映し終えた
+    #   [:refresh]                    担当の表を読み直す（転送先が違っていたとき）
     #   [:leave, reply_port]          抜ける。シャードが止まった後に呼ぶ
     class Membership
+      # 表の読み直しを頼まれても、この秒数より短い間隔では読まない
+      REFRESH_INTERVAL = 0.05
+
       # 参加して、専用Ractorを返す。参加できなければ Rabes::Error
-      def self.start(coordinator, event_store_connector, address:, timing: TIMING)
+      def self.start(coordinator, event_store_connector, router_port, address:, timing: TIMING)
         ready = Ractor::Port.new
-        ractor = Ractor.new(coordinator, event_store_connector, address, timing, ready,
-                            name: "rabes-membership") do |coord, store, addr, times, port|
-          membership = Rabes::Cluster::Membership.new(coord, store, addr, times)
+        ractor = Ractor.new(coordinator, event_store_connector, router_port, address, timing, ready,
+                            name: "rabes-membership") do |coord, store, router, addr, times, port|
+          membership = Rabes::Cluster::Membership.new(coord, store, router, addr, times)
           begin
             membership.join
           rescue StandardError => e
@@ -40,9 +44,11 @@ module Rabes
         ready&.close
       end
 
-      def initialize(coordinator, store, address, timing)
+      def initialize(coordinator, store, router_port, address, timing)
         @coordinator = coordinator
         @store = store
+        @router = router_port
+        @refreshed_at = 0
         @address = address
         @timing = timing
         @generation = 0
@@ -79,6 +85,8 @@ module Rabes
           in [:ack, index, generation]
             @acked[index] = generation
             guard { finish_release }
+          in [:refresh]
+            guard { publish_owners } if Cluster.now - @refreshed_at > REFRESH_INTERVAL
           in [:leave, reply]
             guard { @session.leave(@node_id) }
             reply.send(:ok)
@@ -147,7 +155,7 @@ module Rabes
         owners, nodes = @session.view
         @owned = owners.each_index.select { |slot| owners[slot] == @node_id }
         @releasing &= @owned
-        quota = (SLOTS / nodes.to_f).ceil
+        quota = (SLOTS / nodes.size.to_f).ceil
 
         if @owned.size > quota
           if @releasing.empty?
@@ -156,10 +164,26 @@ module Rabes
             @release_generation = @generation
           end
         elsif @owned.size < quota && @releasing.empty? && owners.include?(nil)
-          @owned |= @session.claim(@node_id, quota - @owned.size)
+          claimed = @session.claim(@node_id, quota - @owned.size)
+          claimed.each { |slot| owners[slot] = @node_id }
+          @owned |= claimed
         end
+        publish_owners(owners, nodes)
         broadcast
         finish_release
+      end
+
+      # 担当の表を、転送先を決める Router（メインRactor）に渡す
+      def publish_owners(owners = nil, nodes = nil)
+        owners, nodes = @session.view unless owners
+        @refreshed_at = Cluster.now
+        table = [:owners, owners.map { |node_id| nodes[node_id] }, nodes.values]
+        return if table == @published
+
+        @published = Ractor.make_shareable(table)
+        @router.send(@published)
+      rescue Ractor::ClosedError
+        nil
       end
 
       # 全シャードが手放したのを確かめてから空ける。先に空けると2か所で処理してしまう
@@ -171,6 +195,7 @@ module Rabes
         @owned -= @releasing
         @releasing = []
         @release_generation = nil
+        publish_owners
       end
 
       def broadcast

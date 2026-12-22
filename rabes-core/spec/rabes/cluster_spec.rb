@@ -31,15 +31,21 @@ RSpec.describe "Rabes cluster" do
   let(:timing) { Rabes::Cluster::Timing.new(beat: 0.05, ttl: 1.0, valid: 0.7) }
   let(:ids) { Array.new(40) { SecureRandom.hex(4) } }
 
-  def start_node(timing: self.timing, **options)
-    Rabes::ActorSystem.new(event_store: store, cluster: Rabes::Cluster::Postgres.connector,
-                           cluster_timing: timing, shard_count: 2, **options).tap { |node| nodes << node }
+  def start_node(timing: self.timing, wait: 5.0, **options)
+    Rabes::ActorSystem.new(event_store: store, cluster: cluster(timing: timing, wait: wait), shard_count: 2, **options)
+                      .tap { |node| nodes << node }
+  end
+
+  def cluster(**options)
+    Rabes::Cluster::Options.new(coordinator: Rabes::Cluster::Postgres.connector, secret: "test", host: "127.0.0.1",
+                                **{ timing: timing }.merge(options))
   end
 
   def owned_counts = db.exec("SELECT COUNT(*) FROM rabes_slots WHERE node_id IS NOT NULL GROUP BY node_id").column_values(0).map(&:to_i).sort
 
+  # このノードが担当か（peek は転送しない）
   def owner?(node, id)
-    Counter.ref(id, system: node).call(Counter::Increment[0])
+    node.peek(Counter, id)
     true
   rescue Rabes::NotOwner
     false
@@ -58,14 +64,14 @@ RSpec.describe "Rabes cluster" do
     eventually { ids.all? { |id| nodes.one? { |node| owner?(node, id) } } }
   end
 
-  it "refuses commands for aggregates owned by another node without processing them" do
+  it "forwards commands to the owner" do
     2.times { start_node }
     eventually { owned_counts == [128, 128] }
     id = ids.find { |candidate| !owner?(nodes[0], candidate) }
 
-    expect { Counter.ref(id, system: nodes[0]).call(Counter::Increment[1]) }.to raise_error(Rabes::NotOwner)
+    expect(Counter.ref(id, system: nodes[0]).call(Counter::Increment[1])).to eq(1)
     expect { nodes[0].peek(Counter, id) }.to raise_error(Rabes::NotOwner)
-    expect(store.stream_size("Counter-#{id}")).to eq(0)
+    expect(nodes[1].peek(Counter, id).count).to eq(1)
   end
 
   it "hands slots back at once when a node stops" do
@@ -104,7 +110,7 @@ RSpec.describe "Rabes cluster" do
   end
 
   it "stops answering, including rejections, once its lease has expired" do
-    node = start_node(timing: Rabes::Cluster::Timing.new(beat: 5.0, ttl: 0.6, valid: 0.3))
+    node = start_node(wait: 0.2, timing: Rabes::Cluster::Timing.new(beat: 5.0, ttl: 0.6, valid: 0.3))
     actor = LimitedCounter.ref(ids.first, system: node)
     actor.call(LimitedCounter::Increment[10])
     expect { actor.call(LimitedCounter::Increment[1]) }.to raise_error(LimitedCounter::LimitExceeded)
@@ -153,6 +159,111 @@ RSpec.describe "Rabes cluster" do
     end
   end
 
+  describe "forwarding" do
+    let(:remote) { ids.find { |id| !owner?(nodes[0], id) } }
+
+    before do
+      2.times { start_node }
+      eventually { owned_counts == [128, 128] }
+    end
+
+    def forward(command, klass = Counter) = klass.ref(remote, system: nodes[0]).call(command)
+
+    it "raises the same rejection as a local command" do
+      expect { forward(Counter::ForwardThenReject[ids[0], 1]) }.to raise_error(Counter::Refused, "refused after send")
+      expect { forward(Counter::RejectUnsendable[]) }.to raise_error(Rabes::Rejected, /UnsendableRefusal/)
+    end
+
+    it "reports crashes on the owner" do
+      expect { forward(Counter::Crash[]) }.to raise_error(Rabes::ActorCrashed, /boom/)
+      expect { forward(Counter::KillShard[]) }.to raise_error(Rabes::ShardUnavailable)
+    end
+
+    it "does not process a command twice when the shard dies" do
+      forward(Counter::Increment[1])
+      expect { forward(Counter::KillShard[]) }.to raise_error(Rabes::ShardUnavailable)
+      eventually { nodes[1].peek(Counter, remote).count == 1 rescue false } # rubocop:disable Style/RescueModifier
+    end
+
+    it "handles many callers over one connection" do
+      far = ids.reject { |id| owner?(nodes[0], id) }
+      threads = far.first(8).map do |id|
+        Thread.new { Array.new(20) { Counter.ref(id, system: nodes[0]).call(Counter::Increment[1]) } }
+      end
+      expect(threads.map(&:value)).to all(eq((1..20).to_a))
+    end
+
+    it "keeps the order of tell, from outside and from an actor" do
+      50.times { |i| Counter.ref(remote, system: nodes[0]).tell(Counter::Increment[i + 1]) }
+      eventually { store.stream_size("Counter-#{remote}") == 50 }
+      expect(store.read_stream("Counter-#{remote}").map(&:amount)).to eq((1..50).to_a)
+
+      here = ids.find { |id| owner?(nodes[0], id) }
+      Counter.ref(here, system: nodes[0]).call(Counter::Forward[remote, 7])
+      eventually { store.stream_size("Counter-#{remote}") == 51 }
+    end
+
+    it "sends a tell to the new owner when the table here is old" do
+      router = nodes[1].instance_variable_get(:@cluster)
+      address = db.exec("SELECT address FROM rabes_nodes").column_values(0)
+      own = router.instance_variable_get(:@address)
+      far = ids.find { |id| !owner?(nodes[1], id) }
+      router.update([own] * 256, address) # 全部自分の担当だと思い込ませる
+
+      Counter.ref(far, system: nodes[1]).tell(Counter::Increment[1])
+      Counter.ref(far, system: nodes[1]).tell(Counter::Increment[2])
+      nodes[1].instance_variable_get(:@router_port).send([:owners, nodes[0].instance_variable_get(:@cluster).instance_variable_get(:@owners), address])
+      eventually { store.stream_size("Counter-#{far}") == 2 }
+      expect(store.read_stream("Counter-#{far}").map(&:amount)).to eq([1, 2])
+    end
+
+    it "stops waiting for a node that was removed from the cluster" do
+      listener = TCPServer.new("127.0.0.1", 0)
+      silent = Thread.new do
+        connection = Rabes::Cluster::Connection.new(listener.accept)
+        connection.handshake("test", :server)
+        connection.read && sleep
+      end
+      client = Rabes::Cluster::Client.new("test")
+      waiting = Thread.new { client.command("127.0.0.1:#{listener.addr[1]}", Counter, "x", Counter::Increment[1]) }
+      eventually { silent.status == "sleep" && waiting.status == "sleep" }
+      sleep 0.1
+      client.keep_only([])
+
+      expect(waiting.value).to match([:disconnected, String])
+    ensure
+      silent&.kill
+      listener&.close
+    end
+
+    it "refuses nodes with another secret, and garbage" do
+      address = db.exec("SELECT address FROM rabes_nodes").getvalue(0, 0)
+      expect { Rabes::Cluster::Connection.connect(address, "wrong") }.to raise_error(Rabes::Cluster::Connection::Refused)
+
+      host, port = address.split(":")
+      socket = TCPSocket.new(host, port)
+      socket.write("GET / HTTP/1.1\r\n\r\n")
+      begin
+        socket.read
+      rescue Errno::ECONNRESET
+        nil
+      end
+      expect(forward(Counter::Increment[1])).to eq(1)
+    end
+
+    it "accepts only registered commands" do
+      address = db.exec("SELECT address FROM rabes_nodes").getvalue(0, 0)
+      connection = Rabes::Cluster::Connection.connect(address, "test")
+      event = Rabes::Cluster::Codec.dump(Counter::Incremented[1])
+      [["Counter", "x", event], ["Kernel", "x", event], ["Counter", "x", { "$" => "d", "c" => "Nope", "v" => {} }]].each_with_index do |message, i|
+        connection.write([i, *message])
+        expect(connection.read.first(2)).to eq([i, "undeliverable"])
+      end
+    ensure
+      connection&.close
+    end
+  end
+
   describe "eviction" do
     let(:node_id) { SecureRandom.uuid }
 
@@ -177,14 +288,14 @@ RSpec.describe "Rabes cluster" do
   it "reports a missing table when starting" do
     connector = Rabes::Cluster::Postgres.connector(**Rabes.configuration.postgres_options, options: "-c search_path=nowhere")
 
-    expect { Rabes::ActorSystem.new(event_store: store, cluster: connector) }
+    expect { Rabes::ActorSystem.new(event_store: store, cluster: cluster(coordinator: connector)) }
       .to raise_error(Rabes::Error, /could not join the cluster.*rabes_nodes/m)
   end
 
   it "needs an event store that can evict a node" do
     memory = Rabes::EventStore::Memory.new
 
-    expect { Rabes::ActorSystem.new(event_store: memory, cluster: Rabes::Cluster::Postgres.connector) }
+    expect { Rabes::ActorSystem.new(event_store: memory, cluster: cluster) }
       .to raise_error(ArgumentError, /cannot be used in a cluster/)
   ensure
     memory.close

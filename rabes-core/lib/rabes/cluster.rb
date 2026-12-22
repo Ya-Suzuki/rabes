@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "socket"
 require "zlib"
 
 module Rabes
@@ -15,7 +16,7 @@ module Rabes
   #   dead_nodes                   期限切れのノードを参加者から外し、スロットを持ったまま
   #                                居なくなったノードの一覧を返す
   #   forget(node_id)              居なくなったノードのスロットを空ける（締め出した後に呼ぶ）
-  #   view                         => [スロットごとの担当 node_id | nil の配列, 参加者の数]
+  #   view                         => [スロットごとの担当 node_id | nil の配列, { 参加者の node_id => address }]
   #   claim(node_id, limit)        空きスロットを limit 個まで取り、取れた番号を返す
   #   release(node_id, slots)      スロットを空ける
   #   leave(node_id)               スロットを全部空けて抜ける
@@ -38,6 +39,20 @@ module Rabes
     # generation は渡すたびに増え、シャードが受け取ったことの確認に使う
     Lease = Data.define(:node_id, :generation, :deadline, :slots)
 
+    # coordinator: 誰が担当かを決めるもの（Cluster::Postgres.connector など）
+    # secret: ノード同士が確かめ合う鍵。全ノードで同じにする
+    # host / port: 他のノードから届くアドレス（既定は自動。port 0 は空いている番号）
+    # wait: 担当が替わる途中のコマンドを、この秒数まで待つ
+    Options = Data.define(:coordinator, :secret, :host, :port, :timing, :wait) do
+      def initialize(coordinator:, secret:, host: Cluster.local_host, port: 0, timing: TIMING, wait: 5.0)
+        raise ArgumentError, "cluster secret must not be empty" if secret.to_s.empty?
+
+        super
+      end
+
+      def inspect = "#<#{self.class.name} #{host}:#{port}>" # 鍵をログに出さない
+    end
+
     # マシンが休止していた時間も数える時計があれば使う（Linux）
     CLOCK = defined?(Process::CLOCK_BOOTTIME) ? Process::CLOCK_BOOTTIME : Process::CLOCK_MONOTONIC
 
@@ -47,8 +62,18 @@ module Rabes
 
     def now = Process.clock_gettime(CLOCK)
 
+    def local_host
+      addresses = Socket.ip_address_list.select(&:ipv4?).reject(&:ipv4_loopback?)
+      (addresses.find(&:ipv4_private?) || addresses.first)&.ip_address || "127.0.0.1"
+    end
+
     autoload :Postgres, File.expand_path("cluster/postgres", __dir__)
   end
 end
 
 require_relative "cluster/membership"
+require_relative "cluster/codec"
+require_relative "cluster/connection"
+require_relative "cluster/client"
+require_relative "cluster/server"
+require_relative "cluster/router"
