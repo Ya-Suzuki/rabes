@@ -117,6 +117,11 @@ module Rabes
         end
       end
 
+      # restore に渡せる状態（インスタンス変数名 => 値 のHash）か
+      def restorable?(state)
+        state.is_a?(Hash) && state.any? && state.keys.all? { |name| name.is_a?(Symbol) && name.start_with?("@") }
+      end
+
       def handler_name(kind, message_class)
         message_class.ancestors.each do |klass|
           ancestors.each do |aggregate_class|

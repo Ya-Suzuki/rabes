@@ -66,6 +66,20 @@ RSpec.describe "Rabes snapshots" do
     expect(event_store.snapshot("MigratedCounter-a")).to eq([2, 3, { :@count => 3 }])
   end
 
+  # 0.1.0 は initial_state の値をそのまま保存していた。schema は同じ 1 なので番号では見分けられない
+  [{ count: 1000 }, 1000, {}].each do |old_state|
+    it "ignores a snapshot in the 0.1.0 format (#{old_state.inspect})" do
+      actor = counter("a")
+      3.times { actor.call(Counter::Increment[1]) }
+      event_store.save_snapshot("Counter-a", 3, old_state)
+      system.passivate(Counter, "a")
+
+      expect(actor.call(Counter::Increment[1])).to eq(4)
+      expect(count("a")).to eq(4)
+      expect(event_store.snapshot("Counter-a")).to eq([1, 4, { :@count => 4 }]) # 新しい形で保存し直す
+    end
+  end
+
   it "lets a class choose its own interval" do
     2.times { counter("a", FrequentCounter).call(Counter::Increment[1]) }
 
