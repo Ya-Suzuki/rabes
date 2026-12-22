@@ -33,6 +33,17 @@ RSpec.describe "Rabes generators" do
     Rabes::Rails::SETTINGS.each { |name| expect(initializer).to include("#{name}:") }
   end
 
+  it "sets up the cluster" do
+    FileUtils.mkdir_p(File.join(@destination, "config"))
+    File.write(File.join(@destination, "config/puma.rb"), "port 3000\n")
+    generate("rabes:cluster")
+
+    migration = generated("db/migrate/*_create_rabes_cluster.rb")
+    expect(migration.size).to eq(1)
+    expect(File.read(migration.first)).to include(":rabes_nodes", ":rabes_slots", ":rabes_fences")
+    expect(File.read(File.join(@destination, "config/puma.rb"))).to match(/\Aport 3000\n.*^plugin :rabes$/m)
+  end
+
   it "generates an aggregate" do
     generate("rabes:aggregate", "bank_account")
 

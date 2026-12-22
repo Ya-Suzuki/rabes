@@ -14,7 +14,7 @@ development:
 
 test:
   <<: *default
-  database: auction_house_test
+  database: <%= ENV.fetch("DATABASE_NAME", "auction_house_test") %>
 
 production:
   <<: *default

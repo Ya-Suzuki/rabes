@@ -55,9 +55,58 @@ Without the reload handling, shards keep actors of the old classes, commands of 
 ## In production
 
 - Each process has its own shard Ractors. In Puma's cluster mode every worker gets an independent actor system (it starts on the first command, so after the fork)
-- [Handle each aggregate in one process](concepts/persistence.html#one-aggregate-one-process). The simplest way is to run Puma as a single process (do not set `WEB_CONCURRENCY` to 2 or more). Shards still handle commands on several cores, but Rails work such as rendering is limited to one core
-- Jobs, rake tasks and the console are separate processes. Do not send commands from them to aggregates the running app is using
-- Each process opens `shard_count + 1` PostgreSQL connections, on top of Active Record's pool
+- [Handle each aggregate in one process](concepts/persistence.html#one-aggregate-one-process). Either run Puma as a single process (do not set `WEB_CONCURRENCY` to 2 or more) or set up [several processes](#running-several-processes)
+- With a single process, do not send commands from jobs, rake tasks or the console to aggregates the running app is using
+- Each process opens `shard_count + 1` PostgreSQL connections (`shard_count + 2` in a cluster, one or two if it only sends commands), on top of Active Record's pool
+
+## Running several processes
+
+Use this to add Puma workers or servers (from 0.3.0). Each aggregate is then handled by exactly one of the processes. [Running several processes](concepts/cluster.html) explains how it works.
+
+```bash
+bin/rails generate rabes:cluster   # migration, and plugin :rabes in config/puma.rb
+bin/rails db:migrate
+```
+
+```ruby
+# config/initializers/rabes.rb
+Rails.application.config.rabes = {
+  cluster: {
+    secret: Rails.application.credentials.rabes_secret, # the same in every process
+    port: 7400..7409                                    # ports to listen on; a free one is used
+  }
+}
+```
+
+| Process | Role |
+|---|---|
+| Puma with `plugin :rabes` | Joins after boot, owns aggregates, and hands them over when it stops. In cluster mode each worker joins |
+| Jobs, rake tasks, the console | Own nothing and only send commands |
+
+Rails does not wait for this while booting. It starts even if the database is unreachable, and joins once it can connect.
+
+If no Puma process is running, commands from a rake task fail with `NotOwner`. Scripts that run on their own, such as `db/seeds.rb`, can own the aggregates while they run:
+
+```ruby
+Rabes.join_cluster do
+  Auction.ref(id).call(Auction::Open[...])
+end
+```
+
+### Settings
+
+| Key in `cluster` | Default | Meaning |
+|---|---|---|
+| `secret` | (required) | The key processes check when they connect |
+| `port` | any free port | A number or a range. Make it wider than the number of Puma processes on the server, or twice that if old and new ones overlap in a deploy |
+| `host` | the private IP | The address announced to other processes |
+| `bind_host` / `bind_port` | same as `host` / `port` | Where to listen, if that differs from the announced address |
+| `wait` | 5 | Seconds a command waits while ownership changes |
+
+- **Firewall**: on AWS, allow these ports only within the same security group
+- **Docker port mapping**: set `host` and `port` to what is visible from outside the container, `bind_host: "0.0.0.0"`, and `bind_port` to the port inside. Not needed when a container has its own IP, as in the `awsvpc` mode of ECS
+- **Development and test**: it is off unless `cluster` is set. To turn it on in production only, write `cluster: Rails.env.production? && { ... }`
+- **Puma's `fork_worker`** is not supported
 
 ## Things to watch
 

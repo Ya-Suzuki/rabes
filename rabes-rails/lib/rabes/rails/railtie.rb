@@ -10,7 +10,8 @@ module Rabes
       #
       # ここではコネクションもRactorも作らない。ActorSystem（シャードRactor）は
       # 最初のコマンドで起動するので、Pumaのクラスタモードでもfork後の各ワーカーが
-      # 自分のシャードを持つ。1つの集約は1つのプロセスだけで扱う前提
+      # 自分のシャードを持つ。cluster を設定していれば、Webサーバーのプロセスだけが
+      # 起動後に裏で参加する（ServerProcess）。無ければ、1つの集約は1つのプロセスで扱う前提
       config.after_initialize do |app|
         settings = app.config.rabes
 
@@ -28,11 +29,14 @@ module Rabes
         # アクターは古いクラスのまま残り、次のコマンドが必ず失敗する。再読み込みの前に
         # ActorSystemを止め、次のコマンドで作り直す（アクターの状態はイベントから戻る）
         app.reloader.before_class_unload { Rabes.shutdown }
+
+        ServerProcess.app_ready
       end
 
       generators do
         require_relative "generators/rabes/install_generator"
         require_relative "generators/rabes/aggregate_generator"
+        require_relative "generators/rabes/cluster_generator"
       end
 
       # スキーマ作成用のRakeタスク
@@ -40,10 +44,14 @@ module Rabes
         namespace :rabes do
           desc "Create Rabes tables (events and snapshots) if they do not exist"
           task create_schema: :environment do
-            Rabes::EventStore::Postgres.create_schema(
-              **Rabes::Rails.configuration.database_options
-            )
+            options = Rabes::Rails.configuration.database_options
+            Rabes::EventStore::Postgres.create_schema(**options)
             puts "Created rabes_events and rabes_snapshots tables"
+
+            if Rabes.configuration.cluster
+              Rabes::Cluster::Postgres.create_schema(**options)
+              puts "Created rabes_nodes, rabes_slots and rabes_fences tables"
+            end
           end
 
           desc "Show Rabes configuration"
@@ -56,6 +64,7 @@ module Rabes
             Rabes::Rails::SETTINGS.each do |name|
               puts "  #{name}: #{config.public_send(name).inspect}"
             end
+            puts "  cluster: #{config.cluster ? "on" : "off"}"
           end
         end
       end

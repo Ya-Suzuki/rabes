@@ -1,7 +1,7 @@
 PATH
   remote: rabes-core
   specs:
-    rabes (0.2.0)
+    rabes (0.3.0)
 
 GEM
   remote: https://rubygems.org/

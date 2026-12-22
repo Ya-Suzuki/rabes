@@ -55,9 +55,58 @@ Rabes.subscribe_all { |event, metadata| Projections.apply(event, metadata) }
 ## 本番での構成
 
 - シャード Ractor はプロセスごとに持ちます。Puma のクラスタモードでは、各ワーカーが独立した ActorSystem になります（最初のコマンドで起動するので、fork の後に作られます）
-- [1つの集約は1つのプロセスで扱ってください](concepts/persistence.html#1つの集約は1つのプロセスで扱う)。Puma はワーカーを増やさず、1プロセスで動かすのが簡単です（`WEB_CONCURRENCY` を2以上にしない）。コマンドの処理はシャードが複数のコアで動かしますが、画面の描画など Rails 側の処理は1コア分になります
-- ジョブや rake タスク、コンソールは別のプロセスです。動いているアプリと同じ集約にコマンドを送らないようにします
-- PostgreSQL のコネクション数は、プロセスあたり `shard_count + 1` 本です。ActiveRecord のコネクションプールとは別に数えてください
+- [1つの集約は1つのプロセスで扱ってください](concepts/persistence.html#1つの集約は1つのプロセスで扱う)。Puma を1プロセスで動かす（`WEB_CONCURRENCY` を2以上にしない）か、[複数のプロセスで動かす](#複数のプロセスで動かす) 設定をします
+- 1プロセスで動かすときは、ジョブや rake タスク、コンソールから、動いているアプリと同じ集約にコマンドを送らないようにします
+- PostgreSQL のコネクション数は、プロセスあたり `shard_count + 1` 本です（クラスタに参加するプロセスは `shard_count + 2` 本、送るだけのプロセスは1〜2本）。ActiveRecord のコネクションプールとは別に数えてください
+
+## 複数のプロセスで動かす
+
+Puma のワーカーを増やす、サーバーを増やすときの設定です（0.3.0 から）。どの集約も、どれか1つのプロセスだけが扱うようになります。仕組みは [複数のプロセスで動かす](concepts/cluster.html) を参照してください。
+
+```bash
+bin/rails generate rabes:cluster   # マイグレーションと、config/puma.rb の plugin :rabes
+bin/rails db:migrate
+```
+
+```ruby
+# config/initializers/rabes.rb
+Rails.application.config.rabes = {
+  cluster: {
+    secret: Rails.application.credentials.rabes_secret, # 全プロセスで同じ値
+    port: 7400..7409                                    # 待ち受けるポート。空いているものを使う
+  }
+}
+```
+
+| プロセス | 役割 |
+|---|---|
+| Puma（`plugin :rabes` を書いたもの） | 起動後に参加して集約を受け持ち、止まるときに譲る。クラスタモードではワーカーごとに参加する |
+| ジョブ、rake タスク、コンソール | 担当にはならず、コマンドを送るだけ |
+
+Rails の起動は待たせません。DB につながらなくても起動し、つながったときに参加します。
+
+Puma が動いていないときに rake などからコマンドを送ると、担当が居ないので `NotOwner` になります。`db/seeds.rb` のように単独で動かすものは、その間だけ自分が担当になります。
+
+```ruby
+Rabes.join_cluster do
+  Auction.ref(id).call(Auction::Open[...])
+end
+```
+
+### 設定
+
+| `cluster` の項目 | 既定 | 内容 |
+|---|---|---|
+| `secret` | （必須） | プロセス同士が確かめ合う鍵 |
+| `port` | 空いている番号 | 番号か範囲。同じサーバーで動く Puma のプロセス数より広くする。デプロイで新旧が重なるなら、その倍 |
+| `host` | プライベート IP | 他のプロセスに知らせるアドレス |
+| `bind_host` / `bind_port` | `host` / `port` と同じ | 待ち受けるアドレスが、知らせるアドレスと違うとき |
+| `wait` | 5 | 担当が替わる途中のコマンドを待つ秒数 |
+
+- **ファイアウォール**: AWS ならセキュリティグループで、同じグループの中だけにこのポートを許可します
+- **Docker のポート変換**: コンテナの外から見える `host` と `port` を書き、`bind_host: "0.0.0.0"` と、コンテナの中の番号を `bind_port` に書きます。ECS の `awsvpc` モードのように、コンテナが自分の IP を持つなら不要です
+- **開発環境・テスト**: `cluster` を書かなければ無効です。本番だけで有効にするなら `cluster: Rails.env.production? && { ... }` のように書きます
+- **Puma の `fork_worker`** には対応していません
 
 ## 気をつけること
 

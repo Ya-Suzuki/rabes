@@ -392,10 +392,26 @@ Things to keep in mind:
 
 - Command and event handlers run inside a shard Ractor. Use only the command or event and the aggregate's own state; don't touch ActiveRecord or global state
 - When a request or test waits for a read model to update, watch out for the query cache (the same SQL returns a cached result and seems never to change). Check inside `ActiveRecord::Base.uncached`
-- Rebalancing works only between shards in one process (actors are not moved across processes)
 - Each process has its own shard Ractors. In Puma cluster mode, each worker has an independent ActorSystem
-- Handle each aggregate in one process only. If several processes send commands to the same aggregate, optimistic locking keeps conflicting events out, but a process with old state can reject commands that should be accepted. The simplest setup is a single Puma process
-- PostgreSQL connections: `shard_count + 1` per process
+- Handle each aggregate in one process only: run a single Puma process, or set up a cluster (below). Otherwise optimistic locking still keeps conflicting events out, but a process with old state can reject commands that should be accepted
+- PostgreSQL connections: `shard_count + 1` per process (`shard_count + 2` in a cluster)
+
+### Several processes
+
+With a cluster, Puma workers and servers share the aggregates. Commands from any process, including jobs and the console, reach the one process that owns the aggregate, and a process that stops hands its aggregates over without failing commands.
+
+```bash
+rails generate rabes:cluster   # migration, and plugin :rabes in config/puma.rb
+rails db:migrate
+```
+
+```ruby
+Rails.application.config.rabes = {
+  cluster: { secret: Rails.application.credentials.rabes_secret }
+}
+```
+
+Traffic between processes is authenticated but not encrypted, so keep it inside a private network. See the [documentation](https://ya-suzuki.github.io/rabes/en/concepts/cluster.html).
 
 See [`examples/auction_house`](examples/auction_house) for a working app.
 
