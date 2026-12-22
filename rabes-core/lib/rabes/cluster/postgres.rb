@@ -80,7 +80,7 @@ module Rabes
         def view
           owners = Array.new(SLOTS)
           @conn.exec("SELECT slot, node_id FROM rabes_slots").each { |row| owners[row["slot"].to_i] = row["node_id"] }
-          [owners, @conn.exec("SELECT COUNT(*) FROM rabes_nodes").getvalue(0, 0).to_i]
+          [owners, @conn.exec("SELECT id, address FROM rabes_nodes").values.to_h]
         end
 
         def claim(node_id, limit)

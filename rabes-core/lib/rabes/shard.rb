@@ -278,9 +278,16 @@ module Rabes
 
     def not_owner(stream_id, reply)
       @actors.delete(stream_id)
-      return respond(reply, [:not_owner, stream_id]) if reply
+      respond(reply, [:not_owner, stream_id])
+    end
 
-      warn "[Rabes] #{stream_id} is not owned by this node, message dropped"
+    # 処理しなかったコマンドを返す。tell は待っている相手が居ないので、メインに戻して
+    # 新しい担当へ送り直してもらう
+    def return_command(actor_class, id, stream_id, command, reply)
+      return not_owner(stream_id, reply) if reply
+
+      @actors.delete(stream_id)
+      @router.send([:resend, actor_class, id, command])
     end
 
     # 先頭のアクターを throughput 件まで処理し、残りがあれば列の最後に回す
@@ -315,7 +322,7 @@ module Rabes
       attempts = 0
 
       begin
-        return not_owner(stream_id, reply) unless owner?(stream_id)
+        return return_command(actor_class, id, stream_id, command, reply) unless owner?(stream_id)
 
         entry = activate(actor_class, id, stream_id)
 
@@ -324,7 +331,7 @@ module Rabes
           entry.aggregate.handle(command)
         rescue Rejected => e
           # 何も保存しない返事は、状態が最新だったと言えるときだけ返す
-          return not_owner(stream_id, reply) unless owner?(stream_id)
+          return return_command(actor_class, id, stream_id, command, reply) unless owner?(stream_id)
 
           return reject(entry, stream_id, e, reply)
         end
@@ -334,7 +341,7 @@ module Rabes
         if events.any?
           persist(entry, id, stream_id, events)
         elsif !owner?(stream_id)
-          return not_owner(stream_id, reply)
+          return return_command(actor_class, id, stream_id, command, reply)
         end
         respond(reply, [:ok, entry.version])
 
@@ -350,7 +357,7 @@ module Rabes
         respond(reply, [:conflict, e.message])
       rescue Fenced => e
         lose_lease(e)
-        not_owner(stream_id, reply)
+        return_command(actor_class, id, stream_id, command, reply)
       rescue *ACTOR_ERRORS => e
         crash(stream_id, e, reply)
       ensure

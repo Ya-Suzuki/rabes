@@ -7,3 +7,4 @@ gemspec
 group :development, :test do
   gem "rspec"
 end
+gem "bigdecimal" # 転送の変換のテスト用
