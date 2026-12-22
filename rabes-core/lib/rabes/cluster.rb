@@ -16,9 +16,11 @@ module Rabes
   #   dead_nodes                   期限切れのノードを参加者から外し、スロットを持ったまま
   #                                居なくなったノードの一覧を返す
   #   forget(node_id)              居なくなったノードのスロットを空ける（締め出した後に呼ぶ）
-  #   view                         => [スロットごとの担当 node_id | nil の配列, { 参加者の node_id => address }]
+  #   view                         => [スロットごとの担当 node_id | nil の配列,
+  #                                    { 参加者の node_id => address }, 抜ける途中の node_id の配列]
   #   claim(node_id, limit)        空きスロットを limit 個まで取り、取れた番号を返す
-  #   release(node_id, slots)      スロットを空ける
+  #   hand_over(node_id, slots, to)  スロットを別の参加者に渡す
+  #   retire(node_id)              抜ける途中だと知らせる（スロットを渡されなくなる）
   #   leave(node_id)               スロットを全部空けて抜ける
   #   reconnect / close
   #

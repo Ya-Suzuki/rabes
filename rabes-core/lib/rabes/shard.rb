@@ -102,7 +102,8 @@ module Rabes
       # クラスタでは、担当（lease）が届いてからそのノードとしてつなぐ
       @journal = connector.connect unless clustered
       @lease = nil
-      @deferred = [] # 期限の確認中に届いた、担当以外のメッセージ
+      @unacked = nil # まだ [:ack] を返していない lease
+      @deferred = [] # 期限の確認中に届いたメッセージ
       @publisher = publisher_port
       @router = router_port
       @outbox = Outbox.new
@@ -203,6 +204,7 @@ module Rabes
       (backlog + parked).each { |message| enqueue(stream_id, message) }
 
       @router.send([:adopted, stream_id, Ractor.current, backlog.filter_map(&:last)])
+      return_lost_messages if @unacked # この引き継ぎを待っていた
     end
 
     def enqueue(stream_id, message)
@@ -243,19 +245,45 @@ module Rabes
         @actors.clear
         @journal&.close
         @journal = @connector.connect(lease.node_id)
+        changed = true
       elsif @lease.slots != lease.slots
         @actors.delete_if { |stream_id, _| !lease.slots[Cluster.slot(stream_id)] }
+        changed = true
       end
       @lease = lease
-      membership.send([:ack, @index, lease.generation])
+      @unacked = [membership, lease.generation]
+      return_lost_messages if changed || @parked.any?
+      acknowledge if @unacked
     rescue Fenced, *ACTOR_ERRORS => e
       lose_lease(e)
+    end
+
+    # 手放したスロットの未処理のメッセージを、順番どおりに送り手へ返す。[:ack] より先に
+    # 返すので、新しい担当が決まる頃には、メインに全部戻っている
+    def return_lost_messages
+      lost = @mailboxes.keys.reject { |stream_id| @lease.slots[Cluster.slot(stream_id)] }
+      lost.each do |stream_id|
+        messages = @mailboxes.delete(stream_id)
+        @queued -= messages.size
+        messages.each { |message| process(message) } # 担当でないので、処理されずに返る
+      end
+      acknowledge
+    end
+
+    # 他のシャードから引き継ぐ途中のアクターがあれば、それが届いて返し終えるまで待つ
+    def acknowledge
+      return if @parked.each_key.any? { |stream_id| !@lease.slots[Cluster.slot(stream_id)] }
+
+      membership, generation = @unacked
+      @unacked = nil
+      membership&.send([:ack, @index, generation])
     end
 
     # 担当でなくなった。次の lease が届くまで何も処理しない
     def lose_lease(error)
       warn "[Rabes] shard #{@index} stopped serving: #{error.class}: #{error.message}"
       @lease = nil
+      @unacked = nil
       @actors.clear
     end
 
@@ -267,12 +295,15 @@ module Rabes
       !@lease.nil? && @lease.slots[Cluster.slot(stream_id)] && Cluster.now < @lease.deadline
     end
 
-    # 長いコマンドの間に期限が延びていれば、その知らせはもう届いている。アクターの処理中
-    # なので、担当以外のメッセージは後で振り分ける
+    # 長いコマンドの間に期限が延びていれば、その知らせはもう届いている。担当の変更は
+    # 反映を知らせるまで起きないので、ここでは期限だけを使い、残りは届いた順に後で扱う
     def refresh_lease
       Ractor.current.send(DRAINED)
       until (message = Ractor.receive) == DRAINED
-        message.first == :lease ? dispatch(message) : @deferred << message
+        @deferred << message
+        next unless message.first == :lease && message[1].node_id == @lease.node_id
+
+        @lease = @lease.with(deadline: message[1].deadline)
       end
     end
 
@@ -297,21 +328,23 @@ module Rabes
       mailbox.shift(@throughput).each do |message|
         @queued -= 1
         started = now
-
-        case message
-        in [:command, actor_class, id, _, command, reply]
-          on_command(actor_class, id, stream_id, command, reply)
-        in [:peek, actor_class, id, _, reply]
-          on_peek(actor_class, id, stream_id, reply)
-        in [:passivate, _, reply]
-          @actors.delete(stream_id)
-          respond(reply, :ok)
-        end
-
+        process(message)
         @service_time = smooth(@service_time, now - started)
       end
 
       @mailboxes[stream_id] = mailbox unless mailbox.empty?
+    end
+
+    def process(message)
+      case message
+      in [:command, actor_class, id, stream_id, command, reply]
+        on_command(actor_class, id, stream_id, command, reply)
+      in [:peek, actor_class, id, stream_id, reply]
+        on_peek(actor_class, id, stream_id, reply)
+      in [:passivate, stream_id, reply]
+        @actors.delete(stream_id)
+        respond(reply, :ok)
+      end
     end
 
     def smooth(average, sample)

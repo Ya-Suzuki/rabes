@@ -26,6 +26,9 @@ module Rabes
     # ホーム以外に置いているアクターの数の上限。超えたら古いものからホームに戻す
     MAX_ROUTES = 10_000
 
+    # 止まるとき、担当を他のノードへ譲り終えるのを待つ秒数
+    HANDOVER_TIMEOUT = 10
+
     attr_reader :event_store, :shard_count
 
     # snapshot_every: 何イベントごとに状態のスナップショットを保存するか。nil で保存しない
@@ -57,6 +60,7 @@ module Rabes
       # 移動中のアクター: stream_id => [移動元のRactor, 移動先のシャード番号]
       @migrating = {}
       @migrations = 0
+      @members = [] # クラスタの参加者のアドレス
 
       # シャード → メインへの連絡口。アクターが他のアクターに送るメッセージと、
       # アクターの引き継ぎ完了の通知、クラスタの担当の表がここを通る
@@ -118,10 +122,10 @@ module Rabes
 
     # コマンドを送るだけ（fire & forget）
     def tell(actor_class, id, command)
-      return if @cluster && !@cluster.local_tell?(actor_class, id, command)
-
       stream_id = actor_class.stream_id(id)
       @lock.synchronize do
+        return if @cluster && !@cluster.local_tell?(actor_class, id, command)
+
         post(route(stream_id), [:command, actor_class, id, stream_id, command, nil])
       end
       nil
@@ -157,6 +161,8 @@ module Rabes
     # 移動中、移動先が同じ、シャードが動いていない場合は何もせず false を返す
     def migrate(stream_id, to)
       @lock.synchronize do
+        return false if @cluster && !@cluster.local?(stream_id) # 他のノードへ譲る途中
+
         from = route(stream_id)
         source = @supervisor[from]
         target = @supervisor[to]
@@ -203,11 +209,15 @@ module Rabes
     end
 
     def stop
-      return unless @running
+      @lock.synchronize do
+        return if !@running || @stopping
 
-      @cluster&.drain(1)
+        @stopping = true
+      end
       @stop_signal.close
       @timers.each(&:join)
+      # 動いているうちに担当を全部譲る。処理待ちのコマンドも新しい担当へ移る
+      hand_over_all if @cluster
 
       shards = shard_count.times.filter_map { |index| @supervisor[index] }
       # これより後に他のノードから届いたコマンドは、シャードに渡さず断る（deliver）
@@ -255,7 +265,8 @@ module Rabes
 
     def join_cluster(options, connector)
       server = Cluster::Server.new(host: options.host, port: options.port, secret: options.secret,
-                                   deliver: method(:deliver), settled: method(:settled))
+                                   deliver: method(:deliver), settled: method(:settled),
+                                   refresh: -> { @cluster&.refresh })
       @membership = Cluster::Membership.start(options.coordinator, connector, @router_port,
                                               address: server.address, timing: options.timing)
       @client = Cluster::Client.new(options.secret)
@@ -284,8 +295,27 @@ module Rabes
       @lock.synchronize { @pending.delete(reply_to) }
     end
 
-    # シャードが止まった後に呼ぶ。担当を空けるので、他のノードは期限切れを待たずに引き取れる
+    def hand_over_all
+      port = Ractor::Port.new
+      @membership.send([:retire, port])
+      waiting = Thread.new { port.receive }
+      waiting.report_on_exception = false
+      waiting.join(HANDOVER_TIMEOUT) || warn("[Rabes] could not hand over every aggregate in #{HANDOVER_TIMEOUT}s")
+
+      # アクターから出た tell が、メインに全部届いてから待つ
+      @synced = Thread::Queue.new
+      @router_port.send([:sync])
+      @synced.pop
+      @cluster.drain(@cluster.wait)
+    rescue Ractor::Error
+      nil
+    ensure
+      port.close
+    end
+
+    # シャードが止まった後に呼ぶ。残った担当を空けるので、期限切れを待たずに引き取れる
     def leave_cluster
+      @server.stop # 済んだコマンドの返信を送り終えてから抜ける
       port = Ractor::Port.new
       @membership.send([:leave, port])
       port.receive
@@ -294,7 +324,6 @@ module Rabes
       nil
     ensure
       port.close
-      @server.stop # 済んだコマンドの返信を送り終えてから閉じる
       @client.close
     end
 
@@ -384,7 +413,18 @@ module Rabes
         in [:resend, actor_class, id, command]
           @cluster&.resend(actor_class, id, command)
         in [:owners, owners, members]
-          @cluster&.update(owners, members)
+          @lock.synchronize { @cluster.update(owners) }
+          @client.keep_only(members)
+          @members = members
+        in [:hold, slots, release]
+          # シャードへの送信と同じロックの中で切り替えるので、これより前の送信は
+          # すべてシャードに届いている
+          @lock.synchronize { @cluster.hold(slots) }
+          @membership.send([:held, release])
+        in [:handed_over]
+          (@members - [@server.address]).each { |address| Thread.new { @client.notify_refresh(address) } }
+        in [:sync]
+          @synced << true
         in [:stop]
           break
         end
