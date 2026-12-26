@@ -248,7 +248,8 @@ bundle exec rspec spec/rabes/aggregate_spec.rb:42
 - コマンドハンドラの中でブロックすると、同じシャードの他のアクターも待たされる（切り替えはメッセージの合間だけで、処理中のメッセージは中断できない）
 - ActorSystemは初回コマンドで起動する（fork後の各プロセスが自分のシャードを持つ）
 
-- Ruby 4.0+ が必要（Ractor::Port API）
+- Ruby 4.0+ が必要（Ractor::Port API）。4.0 と 4.1 の両方でテストを通す。サンプルアプリは 4.1（`.ruby-version`）
+- `Gemfile.lock` の Bundler は 4.1 以上にする（4.0.3 は Ruby 4.1 で動かない）
 - PostgreSQL使用時は `pg` gem のみサポート（Ractor safe）
 - Actorの状態はイベントから再構築されるため、イベントは不変であること
 - イベントハンドラの結果（状態の形）が変わる変更をしたら `snapshot_schema` を上げること（上げないと古い状態のスナップショットから復元される）

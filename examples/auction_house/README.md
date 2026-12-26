@@ -10,7 +10,7 @@
 
 ## 動かし方
 
-Ruby 4.0 と PostgreSQL が必要です（リポジトリ直下の `compose.yaml` で起動できます）。
+Ruby 4.1（4.0 でも動きます）と PostgreSQL が必要です（リポジトリ直下の `compose.yaml` で起動できます）。
 
 ```bash
 docker compose up -d          # リポジトリ直下で

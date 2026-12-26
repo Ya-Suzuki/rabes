@@ -41,7 +41,7 @@ rabes/
 
 | | |
 |---|---|
-| Ruby | 4.0 or later (uses `Ractor::Port`) |
+| Ruby | 4.0 or later (uses `Ractor::Port`). 4.1 recommended: allocation-heavy work scales across shards |
 | Database | PostgreSQL (`pg` gem). Drivers that cannot be used from Ractors (`sqlite3`, `mysql2`) are not supported |
 | Rails (rabes-rails) | 7.0 or later. The sample app is tested on 8.1 |
 

@@ -38,7 +38,7 @@ The gains shrink when:
 
 - **Most of the time is spent waiting on the database**: there is little CPU work to parallelise
 - **You run Puma with several processes**: the cores are already used by processes
-- **Garbage collection is heavy**: GC pauses every Ractor, so allocation-heavy work stops scaling
+- **You run allocation-heavy work on Ruby 4.0**: each GC pauses every Ractor, so it hardly scales. In Ruby 4.1 each Ractor collects its own heap and it does scale (4 shards on 4 cores, compared with 1 shard: about 1.0x on 4.0 and 3.6x on 4.1)
 
 Ractors pay off when replaying events or handling commands is CPU-bound and you want one process to use every core.
 
