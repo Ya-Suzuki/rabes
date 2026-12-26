@@ -32,7 +32,8 @@ Rails.application.config.rabes = {
   # 複数のプロセスで集約を分担する。README の「複数のプロセスで動かす」を参照
   cluster: ENV["RABES_CLUSTER_SECRET"].presence && {
     secret: ENV["RABES_CLUSTER_SECRET"],
-    host: ENV["RABES_CLUSTER_HOST"].presence
+    host: ENV["RABES_CLUSTER_HOST"].presence,
+    port: ENV["RABES_CLUSTER_PORT"].presence&.to_i
   }.compact,
 
   # Database configuration to use (from database.yml)

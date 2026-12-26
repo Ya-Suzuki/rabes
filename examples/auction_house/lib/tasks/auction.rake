@@ -60,4 +60,59 @@ namespace :auction do
     puts
     puts "画面で見る: http://localhost:3000/auctions/#{id}"
   end
+
+  desc "入札を続けて、サーバーを入れ替えても失敗しないかを見る（DURATION=60 秒）"
+  task steady_bids: :environment do
+    seconds = Integer(ENV.fetch("DURATION", 60))
+    now = -> { Process.clock_gettime(Process::CLOCK_MONOTONIC) }
+    show_owners = lambda do
+      rows = ActiveRecord::Base.uncached do
+        ActiveRecord::Base.connection.select_rows(
+          "SELECT n.address, count(s.slot) FROM rabes_nodes n LEFT JOIN rabes_slots s ON s.node_id = n.id GROUP BY 1 ORDER BY 1"
+        )
+      end
+      puts "担当: #{rows.map { |address, slots| "#{address}=#{slots}スロット" }.join(' / ')}"
+    end
+
+    # 出品ごとに1人ずつ、必ず受理される額で入札し続ける
+    ids = Array.new(8) { SecureRandom.alphanumeric(8).downcase }
+    ids.each { |id| Auction.ref(id).call(Auction::Open["入れ替えの試験", "auctioneer", 1000, nil]) }
+    show_owners.call
+
+    finish = now.() + seconds
+    results = ids.map do |id|
+      Thread.new do
+        bids = 0
+        longest = 0
+        errors = []
+        while now.() < finish
+          started = now.()
+          begin
+            Auction.ref(id).call(Auction::PlaceBid["bidder-#{bids % 2}", 1000 + (bids * Auction::MIN_INCREMENT)])
+            bids += 1
+          rescue StandardError => e
+            errors << e.class.name
+            break # 処理されたか分からないので、この出品はここでやめる
+          end
+          longest = [longest, now.() - started].max
+          sleep 0.02
+        end
+        [id, bids, longest, errors]
+      end
+    end
+    until now.() >= finish
+      sleep [10, [finish - now.(), 0.1].max].min
+      show_owners.call
+    end
+    results = results.map(&:value)
+
+    lost = results.count do |id, bids, _, _|
+      StoredEvent.for_stream(Auction.ref(id).stream_id).map(&:event).grep(Auction::BidPlaced).size < bids
+    end
+    errors = results.flat_map(&:last)
+    puts "入札 #{results.sum { |r| r[1] }}件、いちばん待った入札 #{results.map { |r| r[2] }.max.round(2)}秒"
+    puts "失敗した入札: #{errors.empty? ? '0件 OK' : "#{errors.tally} NG"}"
+    puts "イベントが消えた出品: #{lost.zero? ? '0件 OK' : "#{lost}件 NG"}"
+    abort if errors.any? || lost.positive?
+  end
 end

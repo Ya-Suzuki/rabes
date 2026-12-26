@@ -90,6 +90,8 @@ PORT=3001 WEB_CONCURRENCY=2 PIDFILE=tmp/pids/b.pid bin/rails server   # 別の�
 
 `ruby test/cluster_check.rb` は、これを自動で確かめます。
 
+AWS で2台に分けて試すときは [infra/](infra/README.md) を使います（CDK、ECS Fargate + RDS）。
+
 ## テスト
 
 ```bash

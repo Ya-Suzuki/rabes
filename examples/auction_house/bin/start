@@ -1,0 +1,11 @@
+#!/bin/sh
+# コンテナの起動。同時に起動した他のコンテナがマイグレーション中なら、終わるまで待つ
+tries=0
+until bin/rails db:migrate; do
+  tries=$((tries + 1))
+  [ "$tries" -ge 10 ] && exit 1
+  sleep 3
+done
+
+# exec で置き換えて、停止の合図（SIGTERM）が Puma に直接届くようにする
+exec bundle exec puma -C config/puma.rb
