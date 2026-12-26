@@ -13,7 +13,7 @@ nav_order: 2
 
 | 項目 | 内容 |
 |---|---|
-| Ruby | 4.0 以上（`Ractor::Port` を使う） |
+| Ruby | 4.0 以上（`Ractor::Port` を使う）。オブジェクトを多く作る処理も並列に伸びる 4.1 がおすすめ |
 | データベース | PostgreSQL（`pg` gem）。Ractor から使えないドライバ（`sqlite3`、`mysql2`）には対応しない |
 | Rails（rabes-rails） | 7.0 以上。サンプルアプリは 8.1 で確認 |
 
